@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>KrishiMitra - Odisha Farmer Chatbot</title>
+<style>
+body { font-family: Arial, sans-serif; background-color: #f4f7f6; margin: 0; padding: 20px; display: flex; justify-content: center; }
+.container { width: 100%; max-width: 600px; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); }
+h2 { text-align: center; color: #2c3e50; }
+.config-group { display: flex; gap: 10px; margin-bottom: 15px; }
+.config-group input { flex: 1; padding: 8px; border: 1px solid #ccc; border-radius: 4px; }
+.chat-box { height: 350px; border: 1px solid #ddd; border-radius: 4px; padding: 10px; overflow-y: scroll; background: #fafafa; margin-bottom: 15px; display: flex; flex-direction: column; gap: 8px; }
+.message { padding: 10px; border-radius: 6px; max-width: 80%; line-height: 1.5; white-space: pre-line; }
+.user { background: #d1e7dd; align-self: flex-end; }
+.bot { background: #e2e3e5; align-self: flex-start; }
+.input-group { display: flex; gap: 10px; }
+.input-group input { flex: 1; padding: 10px; border: 1px solid #ccc; border-radius: 4px; }
+.input-group button { padding: 10px 20px; background: #198754; color: white; border: none; border-radius: 4px; cursor: pointer; }
+.input-group button:hover { background: #157347; }
+.weather-banner { background: #cfe2ff; color: #084298; padding: 8px; border-radius: 4px; margin-bottom: 15px; font-size: 14px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="container">
+<h2>KrishiMitra - Odisha Agricultural Advisor</h2>
+<div class="config-group">
+<input type="text" id="districtInput" placeholder="District (e.g. Khordha)" value="Khordha">
+<input type="text" id="cropInput" placeholder="Crop (e.g. Rice)" value="Rice">
+<input type="text" id="sessionInput" placeholder="Session ID" value="farmer_01">
+</div>
+<div id="weatherBanner" class="weather-banner">Weather: Not fetched yet</div>
+<div id="chatBox" class="chat-box"></div>
+<div class="input-group">
+<input type="text" id="messageInput" placeholder="Ask about soil, weather, diseases, or schemes...">
+<button onclick="sendMessage()">Send</button>
+</div>
+</div>
+<script>
+async function sendMessage() {
+const district = document.getElementById('districtInput').value;
+const crop = document.getElementById('cropInput').value;
+const sessionId = document.getElementById('sessionInput').value;
+const messageInput = document.getElementById('messageInput');
+const chatBox = document.getElementById('chatBox');
+const weatherBanner = document.getElementById('weatherBanner');
+const text = messageInput.value.trim();
+if (!text) return;
+chatBox.innerHTML += `<div class="message user"><b>You:</b> ${text}</div>`;
+messageInput.value = '';
+chatBox.scrollTop = chatBox.scrollHeight;
+try {
+const response = await fetch('http://127.0.0.1:8000/api/chat', {
+method: 'POST',
+headers: { 'Content-Type': 'application/json' },
+body: JSON.stringify({ session_id: sessionId, district: district, crop: crop, message: text })
+});
+const data = await response.json();
+chatBox.innerHTML += `<div class="message bot"><b>KrishiMitra:</b> ${data.reply}</div>`;
+weatherBanner.innerText = data.weather;
+} catch (error) {
+chatBox.innerHTML += `<div class="message bot" style="background:#f8d7da; color:#842029;"><b>Error:</b> Could not connect to backend server.</div>`;
+}
+chatBox.scrollTop = chatBox.scrollHeight;
+}
+document.getElementById('messageInput').addEventListener('keypress', function (e) {
+if (e.key === 'Enter') sendMessage();
+});
+</script>
+</body>
+</html>

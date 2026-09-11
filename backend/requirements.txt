@@ -1,0 +1,42 @@
+# ============================================================
+# KrishimitraAI — Backend Requirements
+# Python 3.10+  |  Pydantic v2
+# ============================================================
+
+# --- Core Web Framework ---
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+pydantic==2.5.0
+pydantic-settings>=2.0.0        # Required for BaseSettings in Pydantic v2
+python-multipart==0.0.6         # File upload support (disease scan)
+python-dotenv==1.0.0
+
+# --- HTTP / Async ---
+aiohttp==3.9.1
+requests>=2.31.0
+
+# --- Machine Learning — Inference ---
+scikit-learn==1.3.2
+xgboost>=2.0.0
+joblib>=1.3.0
+onnxruntime>=1.16.0             # ONNX vision model runtime (crop disease)
+
+# --- Data Processing ---
+pandas==2.1.4
+numpy>=1.24.4
+Pillow>=10.0.0                   # Image handling for ONNX scan
+
+# --- Optional / Dev-only (comment out for minimal prod image) ---
+# matplotlib
+# seaborn
+# plotly
+# pytest
+# pytest-asyncio
+# httpx
+
+# --- Not used by main.py at runtime; remove from prod if image size matters ---
+# sqlalchemy==2.0.23
+# psycopg2-binary==2.9.9
+# redis==5.0.1
+# nltk
+# openpyxl
