@@ -92,7 +92,6 @@ const Chatbot = () => {
 
   useEffect(() => {
     createSessionMutation.mutate({ uid: userId, lang: selectedLang });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
