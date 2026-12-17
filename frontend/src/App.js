@@ -22,7 +22,10 @@ const queryClient = new QueryClient({
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <Router future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <Router
+        basename={process.env.PUBLIC_URL || ''}
+        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+      >
         <div className="min-h-screen bg-gray-50">
           <Navbar />
           <main className="container mx-auto px-4 py-8">
