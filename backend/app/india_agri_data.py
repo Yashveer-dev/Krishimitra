@@ -106,6 +106,14 @@ _RAW_DISTRICTS: List[Dict[str, Any]] = [
     {"id": 64, "name": "Ranchi", "code": "JH-RNC", "state": "Jharkhand", "state_code": "JH", "latitude": 23.3441, "longitude": 85.3096, "region": "Eastern Plateau", "area_sq_km": 5097, "soil_zone": "red_loam"},
     {"id": 65, "name": "Udham Singh Nagar", "code": "UK-USN", "state": "Uttarakhand", "state_code": "UK", "latitude": 28.9875, "longitude": 79.4141, "region": "Western Himalayan Terai", "area_sq_km": 2542, "soil_zone": "indo_gangetic_loam"},
     {"id": 66, "name": "Shimla", "code": "HP-SML", "state": "Himachal Pradesh", "state_code": "HP", "latitude": 31.1048, "longitude": 77.1734, "region": "Western Himalayan", "area_sq_km": 5131, "soil_zone": "mountain_loam"},
+    {"id": 67, "name": "Itanagar", "code": "AR-ITA", "state": "Arunachal Pradesh", "state_code": "AR", "latitude": 27.0844, "longitude": 93.6053, "region": "Eastern Himalayan", "area_sq_km": 3460, "soil_zone": "mountain_loam"},
+    {"id": 68, "name": "South Goa", "code": "GA-SG", "state": "Goa", "state_code": "GA", "latitude": 15.2993, "longitude": 74.1240, "region": "West Coast Plains", "area_sq_km": 1966, "soil_zone": "lateritic"},
+    {"id": 69, "name": "Imphal West", "code": "MN-IMP", "state": "Manipur", "state_code": "MN", "latitude": 24.8170, "longitude": 93.9368, "region": "Eastern Himalayan", "area_sq_km": 519, "soil_zone": "brahmaputra_alluvial"},
+    {"id": 70, "name": "East Khasi Hills", "code": "ML-EKH", "state": "Meghalaya", "state_code": "ML", "latitude": 25.5788, "longitude": 91.8933, "region": "Eastern Himalayan", "area_sq_km": 2748, "soil_zone": "lateritic"},
+    {"id": 71, "name": "Aizawl", "code": "MZ-AIZ", "state": "Mizoram", "state_code": "MZ", "latitude": 23.7271, "longitude": 92.7176, "region": "Eastern Himalayan", "area_sq_km": 3576, "soil_zone": "mountain_loam"},
+    {"id": 72, "name": "Dimapur", "code": "NL-DMP", "state": "Nagaland", "state_code": "NL", "latitude": 25.9091, "longitude": 93.7266, "region": "Eastern Himalayan", "area_sq_km": 927, "soil_zone": "brahmaputra_alluvial"},
+    {"id": 73, "name": "Gangtok", "code": "SK-GTK", "state": "Sikkim", "state_code": "SK", "latitude": 27.3389, "longitude": 88.6065, "region": "Eastern Himalayan", "area_sq_km": 954, "soil_zone": "mountain_loam"},
+    {"id": 74, "name": "West Tripura", "code": "TR-WTR", "state": "Tripura", "state_code": "TR", "latitude": 23.8315, "longitude": 91.2868, "region": "Eastern Himalayan", "area_sq_km": 983, "soil_zone": "mixed_red_yellow"},
 ]
 
 _SOIL_ZONE_BASELINES: Dict[str, Dict[str, Any]] = {

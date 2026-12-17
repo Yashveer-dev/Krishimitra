@@ -2,93 +2,72 @@
 @tailwind components;
 @tailwind utilities;
 
-@import url('https://fonts.googleapis.com/css2?family=Baloo+Bhaijaan+2:wght@400;500;600;700&display=swap');
-
 @layer base {
+  html {
+    font-family: 'Plus Jakarta Sans', 'Noto Sans Devanagari', 'Noto Sans Oriya', system-ui, sans-serif;
+    background-color: #F7F5EF;
+    color: #122017;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
   body {
-    @apply bg-gray-50 text-gray-900;
+    background-color: #F7F5EF;
+    color: #122017;
+    margin: 0;
   }
-  
-  .odia-font {
-    font-family: 'Baloo Bhaijaan 2', cursive;
+
+  ::selection {
+    background-color: #D1FAE5;
+    color: #0F5132;
   }
-  
-  * {
-    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-  }
+}
+
+.num-tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
 }
 
 @layer components {
-  .btn-primary {
-    @apply bg-primary-600 text-white px-4 py-2 rounded-lg hover:bg-primary-700 transition-all duration-300 font-medium transform hover:scale-105 hover:shadow-lg active:scale-95;
+  .km-card {
+    @apply bg-white rounded-2xl border border-[#122017]/10 p-5 sm:p-6;
   }
-  
-  .btn-secondary {
-    @apply bg-secondary-500 text-white px-4 py-2 rounded-lg hover:bg-secondary-600 transition-all duration-300 font-medium transform hover:scale-105 hover:shadow-lg active:scale-95;
-  }
-  
+
   .card {
-    @apply bg-white rounded-xl shadow-sm border border-gray-200 p-6 hover:shadow-md transition-all duration-300 transform hover:-translate-y-1;
+    @apply bg-white rounded-2xl border border-[#122017]/10 p-5 sm:p-6;
   }
-  
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-paddy-600 text-white font-medium text-sm hover:bg-paddy-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-paddy-600 focus-visible:ring-offset-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-white text-canopy border border-[#122017]/15 font-medium text-sm hover:bg-khadi-warm focus:outline-none focus-visible:ring-2 focus-visible:ring-paddy-600 focus-visible:ring-offset-2 transition-colors disabled:opacity-50;
+  }
+
   .input-field {
-    @apply w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-all duration-300 focus:scale-105;
-  }
-  
-  .stat-card {
-    @apply bg-gradient-to-r from-primary-500 to-primary-600 text-white rounded-xl p-6 shadow-lg transform transition-all duration-300 hover:scale-105 hover:shadow-xl;
-  }
-  
-  .weather-card {
-    @apply bg-gradient-to-br from-blue-400 to-blue-600 text-white rounded-xl p-6 shadow-lg transform transition-all duration-300 hover:scale-105 hover:shadow-xl;
-  }
-  
-  .alert-high {
-    @apply bg-red-50 border border-red-200 text-red-800 rounded-lg p-4 transform transition-all duration-300 hover:scale-105 hover:shadow-md;
-  }
-  
-  .alert-medium {
-    @apply bg-yellow-50 border border-yellow-200 text-yellow-800 rounded-lg p-4 transform transition-all duration-300 hover:scale-105 hover:shadow-md;
-  }
-  
-  .alert-low {
-    @apply bg-green-50 border border-green-200 text-green-800 rounded-lg p-4 transform transition-all duration-300 hover:scale-105 hover:shadow-md;
-  }
-  
-  .animate-float {
-    animation: float 3s ease-in-out infinite;
-  }
-  
-  .animate-pulse-slow {
-    animation: pulse 4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-  }
-  
-  .animate-slide-in {
-    animation: slideIn 0.5s ease-out;
-  }
-  
-  .animate-fade-in {
-    animation: fadeIn 0.8s ease-out;
+    @apply w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white border border-[#122017]/15 text-canopy text-sm placeholder:text-canopy-muted/70 focus:outline-none focus:border-paddy-600 focus:ring-2 focus:ring-paddy-600/20 transition-colors;
   }
 }
 
-@keyframes float {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-10px); }
-}
-
-@keyframes slideIn {
-  from { 
-    opacity: 0;
-    transform: translateX(-20px);
+@keyframes kmPreloaderLift {
+  from {
+    transform: translate3d(0, 0, 0);
   }
-  to { 
-    opacity: 1;
-    transform: translateX(0);
+  to {
+    transform: translate3d(0, -102%, 0);
   }
 }
 
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
+@keyframes kmDrawerIn {
+  from {
+    transform: translate3d(100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.km-drawer-enter {
+  animation: kmDrawerIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }

@@ -1,338 +1,264 @@
 import React, { useState } from 'react';
 import { useQuery } from 'react-query';
-import { DollarSign, TrendingUp, TrendingDown, Minus, Filter, Search } from 'lucide-react';
-import { fetchMarketPrices, fetchDistricts } from '../services/api';
+import {
+  ExternalLink,
+  IndianRupee,
+  Landmark,
+  Search,
+  TrendingDown,
+  TrendingUp,
+} from 'lucide-react';
+import { fetchGovernmentSchemes, fetchMarketPrices } from '../services/api';
+import { useFarm } from '../context/FarmContext';
 
 const MarketPrices = () => {
-  const [selectedDistrict, setSelectedDistrict] = useState('');
-  const [selectedCrop, setSelectedCrop] = useState('');
-  const [selectedMandi, setSelectedMandi] = useState('');
+  const { allStates, selectedState } = useFarm();
+  const [activeTab, setActiveTab] = useState('mandi');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [cropFilter, setCropFilter] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Fetch data
-  const { data: districtsData } = useQuery('districts', fetchDistricts);
-  const { data: marketPricesData } = useQuery(
-    ['marketPrices', selectedDistrict, selectedCrop],
-    () => fetchMarketPrices(selectedDistrict || null, selectedCrop || null),
-    { enabled: true }
+  const { data: marketPricesData } = useQuery(['marketPricesAll'], () =>
+    fetchMarketPrices()
+  );
+  const { data: schemesData } = useQuery(['schemesAll', stateFilter], () =>
+    fetchGovernmentSchemes(stateFilter === 'all' ? null : stateFilter)
   );
 
-  // Filter prices based on search term
-  const filteredPrices = marketPricesData?.prices?.filter(price => 
-    price.crop_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    price.mandi_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    price.district_name.toLowerCase().includes(searchTerm.toLowerCase())
-  ) || [];
+  const allPrices = marketPricesData?.prices || [];
+  const uniqueCrops = [...new Set(allPrices.map((p) => p.crop_name))];
 
-  const getTrendIcon = (trend) => {
-    switch (trend.toLowerCase()) {
-      case 'increasing':
-        return <TrendingUp className="h-4 w-4 text-green-600" />;
-      case 'decreasing':
-        return <TrendingDown className="h-4 w-4 text-red-600" />;
-      default:
-        return <Minus className="h-4 w-4 text-gray-600" />;
-    }
-  };
-
-  const getTrendColor = (trend) => {
-    switch (trend.toLowerCase()) {
-      case 'increasing':
-        return 'text-green-600 bg-green-50';
-      case 'decreasing':
-        return 'text-red-600 bg-red-50';
-      default:
-        return 'text-gray-600 bg-gray-50';
-    }
-  };
-
-  const uniqueCrops = [...new Set(marketPricesData?.prices?.map(p => p.crop_name) || [])];
-  const uniqueMandis = [...new Set(marketPricesData?.prices?.map(p => p.mandi_name) || [])];
+  const filteredPrices = allPrices.filter((p) => {
+    const matchState =
+      stateFilter === 'all' ||
+      (p.state && p.state.toLowerCase() === stateFilter.toLowerCase());
+    const matchCrop =
+      !cropFilter || p.crop_name.toLowerCase() === cropFilter.toLowerCase();
+    const matchSearch =
+      !searchTerm ||
+      p.crop_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      p.mandi_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (p.district_name || '').toLowerCase().includes(searchTerm.toLowerCase());
+    return matchState && matchCrop && matchSearch;
+  });
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-3xl font-bold text-gray-900">Market Prices</h1>
-        <p className="text-gray-600 mt-2">Crop benchmark and APMC mandi prices across Indian states</p>
-      </div>
-
-      {/* Filters */}
-      <div className="card">
-        <div className="flex items-center space-x-2 mb-4">
-          <Filter className="h-4 w-4 text-gray-500" />
-          <span className="text-sm font-medium text-gray-700">Filters</span>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-canopy">
+            APMC Mandi Rates &amp; Farmer Schemes
+          </h1>
+          <p className="text-sm text-canopy-muted mt-1">
+            Compare crop modal prices (₹/quintal) and Central / State subsidies across India
+          </p>
         </div>
-        
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">District</label>
-            <select
-              value={selectedDistrict}
-              onChange={(e) => setSelectedDistrict(e.target.value)}
-              className="input-field"
-            >
-              <option value="">All Districts</option>
-              {districtsData?.districts?.map(district => (
-                <option key={district.id} value={district.id}>
-                  {district.name}
-                </option>
-              ))}
-            </select>
-          </div>
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Crop</label>
-            <select
-              value={selectedCrop}
-              onChange={(e) => setSelectedCrop(e.target.value)}
-              className="input-field"
-            >
-              <option value="">All Crops</option>
-              {uniqueCrops.map(crop => (
-                <option key={crop} value={crop}>
-                  {crop}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Mandi</label>
-            <select
-              value={selectedMandi}
-              onChange={(e) => setSelectedMandi(e.target.value)}
-              className="input-field"
-            >
-              <option value="">All Mandis</option>
-              {uniqueMandis.map(mandi => (
-                <option key={mandi} value={mandi}>
-                  {mandi}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Search</label>
-            <div className="relative">
-              <Search className="h-4 w-4 text-gray-400 absolute left-3 top-1/2 transform -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search crops, mandis..."
-                className="input-field pl-10"
-              />
-            </div>
-          </div>
+        {/* Section Switcher */}
+        <div className="inline-flex p-1 rounded-xl bg-khadi-warm border border-[#122017]/10">
+          <button
+            type="button"
+            onClick={() => setActiveTab('mandi')}
+            className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+              activeTab === 'mandi'
+                ? 'bg-paddy-600 text-white'
+                : 'text-canopy hover:bg-white/60'
+            }`}
+          >
+            <IndianRupee className="h-4 w-4" />
+            <span>Mandi Rates</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('schemes')}
+            className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+              activeTab === 'schemes'
+                ? 'bg-paddy-600 text-white'
+                : 'text-canopy hover:bg-white/60'
+            }`}
+          >
+            <Landmark className="h-4 w-4" />
+            <span>Govt Schemes</span>
+          </button>
         </div>
       </div>
 
-      {/* Summary Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-        <div className="stat-card">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-white/80 text-sm font-medium">Total Crops</p>
-              <p className="text-white text-2xl font-bold">{uniqueCrops.length}</p>
-            </div>
-            <DollarSign className="h-8 w-8 text-white/50" />
-          </div>
-        </div>
+      {activeTab === 'mandi' ? (
+        <>
+          {/* Filter Strip */}
+          <div className="km-card">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-canopy-muted mb-1">
+                  State
+                </label>
+                <select
+                  value={stateFilter}
+                  onChange={(e) => setStateFilter(e.target.value)}
+                  className="input-field"
+                >
+                  <option value="all">All Indian States</option>
+                  {allStates.map((st) => (
+                    <option key={st.code} value={st.name}>
+                      {st.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-        <div className="stat-card bg-gradient-to-r from-green-500 to-green-600">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-white/80 text-sm font-medium">Highest Price</p>
-              <p className="text-white text-2xl font-bold">
-                ₹{Math.max(...filteredPrices.map(p => p.price_per_quintal), 0)}
-              </p>
-            </div>
-            <TrendingUp className="h-8 w-8 text-white/50" />
-          </div>
-        </div>
-
-        <div className="stat-card bg-gradient-to-r from-blue-500 to-blue-600">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-white/80 text-sm font-medium">Lowest Price</p>
-              <p className="text-white text-2xl font-bold">
-                ₹{Math.min(...filteredPrices.map(p => p.price_per_quintal), 999999)}
-              </p>
-            </div>
-            <TrendingDown className="h-8 w-8 text-white/50" />
-          </div>
-        </div>
-
-        <div className="stat-card bg-gradient-to-r from-purple-500 to-purple-600">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-white/80 text-sm font-medium">Active Mandis</p>
-              <p className="text-white text-2xl font-bold">{uniqueMandis.length}</p>
-            </div>
-            <div className="h-8 w-8 text-white/50 flex items-center justify-center">
-              <div className="h-4 w-4 bg-white rounded-full"></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Price Table */}
-      <div className="card">
-        <div className="flex items-center justify-between mb-6">
-          <h2 className="text-xl font-semibold text-gray-900">Current Prices</h2>
-          <span className="text-sm text-gray-500">
-            Last updated: {new Date().toLocaleDateString()}
-          </span>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-200">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              <div>
+                <label className="block text-xs font-semibold text-canopy-muted mb-1">
                   Crop
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  District
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Mandi
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Price/Quintal
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Trend
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Action
-                </th>
-              </tr>
-            </thead>
-            <tbody className="bg-white divide-y divide-gray-200">
-              {filteredPrices.length === 0 ? (
-                <tr>
-                  <td colSpan="6" className="px-6 py-12 text-center text-gray-500">
-                    <div className="flex flex-col items-center">
-                      <DollarSign className="h-12 w-12 text-gray-300 mb-3" />
-                      <p className="text-lg font-medium">No price data available</p>
-                      <p className="text-sm mt-1">Try adjusting your filters or search terms</p>
-                    </div>
-                  </td>
+                </label>
+                <select
+                  value={cropFilter}
+                  onChange={(e) => setCropFilter(e.target.value)}
+                  className="input-field"
+                >
+                  <option value="">All Crops</option>
+                  {uniqueCrops.map((crop) => (
+                    <option key={crop} value={crop}>
+                      {crop}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-canopy-muted mb-1">
+                  Search Mandi or Crop
+                </label>
+                <div className="relative">
+                  <Search className="h-4 w-4 text-canopy-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    placeholder="Search mandi, district, crop..."
+                    className="input-field pl-10"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Mandi Table */}
+          <div className="km-card overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-[#122017]/10 text-xs text-canopy-muted">
+                  <th className="py-3 px-2 font-semibold">Crop</th>
+                  <th className="py-3 px-2 font-semibold">APMC Mandi</th>
+                  <th className="py-3 px-2 font-semibold">District &amp; State</th>
+                  <th className="py-3 px-2 text-right font-semibold">Modal Rate (₹/qtl)</th>
+                  <th className="py-3 px-2 text-right font-semibold">Trend</th>
                 </tr>
-              ) : (
-                filteredPrices.map((price, index) => (
-                  <tr key={index} className="hover:bg-gray-50">
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm font-medium text-gray-900">{price.crop_name}</div>
+              </thead>
+              <tbody className="divide-y divide-[#122017]/10">
+                {filteredPrices.map((p, idx) => (
+                  <tr key={`${p.crop_name}-${idx}`} className="hover:bg-khadi/60">
+                    <td className="py-3.5 px-2 font-semibold text-canopy">{p.crop_name}</td>
+                    <td className="py-3.5 px-2 text-canopy">{p.mandi_name}</td>
+                    <td className="py-3.5 px-2 text-xs text-canopy-muted">
+                      {p.district_name}
+                      {p.state ? `, ${p.state}` : ''}
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm text-gray-900">{price.district_name}</div>
+                    <td className="py-3.5 px-2 text-right font-mono num-tabular font-semibold text-canopy">
+                      ₹{Number(p.price_per_quintal).toLocaleString('en-IN')}
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm text-gray-900">{price.mandi_name}</div>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-lg font-bold text-gray-900">₹{price.price_per_quintal}</div>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className={`inline-flex items-center space-x-1 px-2 py-1 text-xs font-medium rounded ${getTrendColor(price.trend)}`}>
-                        {getTrendIcon(price.trend)}
-                        <span>{price.trend}</span>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm">
-                      <button className="text-primary-600 hover:text-primary-900 font-medium">
-                        View Details
-                      </button>
+                    <td className="py-3.5 px-2 text-right">
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-medium ${
+                          p.trend === 'Increasing'
+                            ? 'bg-paddy-50 text-paddy-700'
+                            : p.trend === 'Decreasing'
+                            ? 'bg-ochre-50 text-ochre-700'
+                            : 'bg-khadi text-canopy-muted'
+                        }`}
+                      >
+                        {p.trend === 'Increasing' && <TrendingUp className="h-3.5 w-3.5" />}
+                        {p.trend === 'Decreasing' && <TrendingDown className="h-3.5 w-3.5" />}
+                        <span>{p.trend}</span>
+                      </span>
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                ))}
+              </tbody>
+            </table>
 
-      {/* Price Trends Chart Placeholder */}
-      <div className="card">
-        <h2 className="text-xl font-semibold text-gray-900 mb-6">Price Trends</h2>
-        <div className="h-64 bg-gray-50 rounded-lg flex items-center justify-center">
-          <div className="text-center">
-            <TrendingUp className="h-12 w-12 text-gray-300 mx-auto mb-3" />
-            <p className="text-gray-500">Price trend charts coming soon</p>
-            <p className="text-sm text-gray-400 mt-1">Historical price analysis and predictions</p>
+            {filteredPrices.length === 0 && (
+              <div className="py-10 text-center text-sm text-canopy-muted">
+                No mandi listings matched your filter. Try selecting &ldquo;All Indian States&rdquo;.
+              </div>
+            )}
+          </div>
+        </>
+      ) : (
+        /* Government Schemes & Subsidies View */
+        <div className="space-y-4">
+          <div className="km-card flex flex-wrap items-center justify-between gap-3">
+            <div className="text-sm text-canopy">
+              Showing Central &amp; State welfare schemes (Active farm:{' '}
+              <strong>{selectedState}</strong>)
+            </div>
+            <select
+              value={stateFilter}
+              onChange={(e) => setStateFilter(e.target.value)}
+              className="input-field !w-auto"
+            >
+              <option value="all">All Central &amp; State Schemes</option>
+              {allStates.map((st) => (
+                <option key={st.code} value={st.name}>
+                  Central + {st.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {(schemesData?.schemes || []).map((s) => (
+              <div
+                key={s.id}
+                className="km-card flex flex-col justify-between gap-4"
+              >
+                <div className="space-y-2">
+                  <span className="inline-block text-xs font-semibold px-2.5 py-0.5 rounded-md bg-paddy-50 text-paddy-700 border border-paddy-100">
+                    {s.type} {s.state && s.state !== 'All India' ? `· ${s.state}` : '· All India'}
+                  </span>
+                  <h3 className="text-base font-bold text-canopy">{s.name}</h3>
+                  <p className="text-sm text-canopy-muted leading-relaxed">
+                    {s.description}
+                  </p>
+                  <div className="p-3 rounded-xl bg-khadi border border-[#122017]/10 text-xs space-y-1">
+                    <div>
+                      <strong className="text-canopy">Benefit:</strong>{' '}
+                      <span className="text-canopy-muted">{s.benefits}</span>
+                    </div>
+                    {s.eligibility && (
+                      <div>
+                        <strong className="text-canopy">Eligibility:</strong>{' '}
+                        <span className="text-canopy-muted">{s.eligibility}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {s.application_url && (
+                  <a
+                    href={s.application_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn-secondary !justify-between"
+                  >
+                    <span>Open Official Portal ({s.application_url.replace('https://', '')})</span>
+                    <ExternalLink className="h-4 w-4 text-paddy-600" />
+                  </a>
+                )}
+              </div>
+            ))}
           </div>
         </div>
-      </div>
-
-      {/* Market Insights */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="card">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">📈 Market Insights</h3>
-          <div className="space-y-3">
-            <div className="p-3 bg-green-50 rounded-lg">
-              <h4 className="font-medium text-green-900">Rice Prices Rising</h4>
-              <p className="text-sm text-green-800 mt-1">
-                Rice prices have increased by 8% across most mandis due to festive demand.
-              </p>
-            </div>
-            <div className="p-3 bg-yellow-50 rounded-lg">
-              <h4 className="font-medium text-yellow-900">Pulse Market Stable</h4>
-              <p className="text-sm text-yellow-800 mt-1">
-                Pigeon pea and black gram prices remain stable with slight upward trend.
-              </p>
-            </div>
-            <div className="p-3 bg-blue-50 rounded-lg">
-              <h4 className="font-medium text-blue-900">Vegetable Prices High</h4>
-              <p className="text-sm text-blue-800 mt-1">
-                Tomato and brinjal prices are high due to seasonal supply constraints.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="card">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">🎯 Selling Tips</h3>
-          <div className="space-y-3">
-            <div className="flex items-start space-x-3">
-              <div className="h-6 w-6 bg-green-100 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
-                <div className="h-2 w-2 bg-green-600 rounded-full"></div>
-              </div>
-              <div>
-                <h4 className="font-medium text-gray-900">Best Time to Sell</h4>
-                <p className="text-sm text-gray-600 mt-1">
-                  Monitor price trends for 2-3 weeks before selling to maximize returns.
-                </p>
-              </div>
-            </div>
-            <div className="flex items-start space-x-3">
-              <div className="h-6 w-6 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
-                <div className="h-2 w-2 bg-blue-600 rounded-full"></div>
-              </div>
-              <div>
-                <h4 className="font-medium text-gray-900">Compare Mandis</h4>
-                <p className="text-sm text-gray-600 mt-1">
-                  Check prices in multiple mandis to find the best rates.
-                </p>
-              </div>
-            </div>
-            <div className="flex items-start space-x-3">
-              <div className="h-6 w-6 bg-purple-100 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
-                <div className="h-2 w-2 bg-purple-600 rounded-full"></div>
-              </div>
-              <div>
-                <h4 className="font-medium text-gray-900">Quality Matters</h4>
-                <p className="text-sm text-gray-600 mt-1">
-                  Better quality produce fetches premium prices in the market.
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+      )}
     </div>
   );
 };
