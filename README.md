@@ -1,8 +1,9 @@
-# Krishimitra — Pan-India Crop Advisory & Multilingual Assistant
+# Krishimitra — Pan-India Crop Health & Farmer Advisory Portal
 
-[![CI](https://github.com/Yashveer-dev/Krishimitra/actions/workflows/ci.yml/badge.svg)](https://github.com/Yashveer-dev/Krishimitra/actions/workflows/ci.yml)
+[![CI & Deploy Pages](https://github.com/Yashveer-dev/Krishimitra/actions/workflows/ci.yml/badge.svg)](https://github.com/Yashveer-dev/Krishimitra/actions/workflows/ci.yml)
+**Live Application:** [https://yashveer-dev.github.io/Krishimitra/](https://yashveer-dev.github.io/Krishimitra/)
 
-A full-stack agricultural advisory web application (`FastAPI` + `ONNX Runtime` + `React`) built for Indian farmers across **28 States**, combining local CPU plant disease classification, water-stress-bounded yield estimation, live zero-key district weather, and a **12-language Indian agricultural chatbot** with voice input and read-aloud support.
+A full-stack agricultural advisory web application (`FastAPI` + `ONNX Runtime` + `React`) built for Indian farmers across **all 28 States (74 indexed agricultural districts)**, combining local CPU plant disease classification, water-stress-bounded yield & mandi revenue estimation (Acres / Hectares / Bigha), 1-tap GPS nearest-district location, live zero-key 5-day Open-Meteo weather, and a **12-language Indian agricultural chatbot** with voice input and read-aloud support.
 
 ---
 

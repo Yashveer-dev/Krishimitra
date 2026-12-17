@@ -1,10 +1,10 @@
 import axios from 'axios';
 
-const CONFIGURED_API = process.env.REACT_APP_API_URL || '';
+const CONFIGURED_API = (process.env.REACT_APP_API_URL || '').trim();
 const IS_STATIC_HTTPS =
   typeof window !== 'undefined' &&
   window.location.protocol === 'https:' &&
-  !CONFIGURED_API;
+  (!CONFIGURED_API || CONFIGURED_API.startsWith('http://'));
 
 const API_BASE_URL = CONFIGURED_API || 'http://127.0.0.1:8001';
 
