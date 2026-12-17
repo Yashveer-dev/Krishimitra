@@ -54,7 +54,7 @@ const MarketPrices = () => {
       {/* Header */}
       <div>
         <h1 className="text-3xl font-bold text-gray-900">Market Prices</h1>
-        <p className="text-gray-600 mt-2">Real-time crop prices from mandis across Odisha</p>
+        <p className="text-gray-600 mt-2">Crop benchmark and APMC mandi prices across Indian states</p>
       </div>
 
       {/* Filters */}

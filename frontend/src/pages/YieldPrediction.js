@@ -121,7 +121,7 @@ const YieldPrediction = () => {
         chartData: [
           { name: 'This forecast', value: yieldKgPerHa, fill: '#16a34a' },
           { name: 'If irrigated', value: unstressed, fill: '#3b82f6' },
-          { name: 'Typical Odisha', value: typical, fill: '#64748b' },
+          { name: 'Regional Typical', value: typical, fill: '#64748b' },
         ],
       });
     } catch (err) {
@@ -142,7 +142,7 @@ const YieldPrediction = () => {
           <div>
             <h1 className="text-3xl font-bold text-gray-900">Yield & Revenue Predictor</h1>
             <p className="text-sm text-gray-500">
-              Rainfall-aware forecast for Odisha crops. Zero rain no longer produces a full irrigated yield.
+              Rainfall-aware crop yield forecast across Indian agro-climatic zones. Zero rain no longer produces a full irrigated yield.
             </p>
           </div>
         </div>
@@ -244,7 +244,7 @@ const YieldPrediction = () => {
             <div className="text-center text-gray-400 py-10">
               <Sprout className="h-16 w-16 mx-auto mb-4 opacity-50" />
               <p>Enter crop and weather parameters to generate a water-stress-aware forecast.</p>
-              <p className="text-xs mt-3 text-gray-400">Typical rainfed rice in Odisha is about 2.5–3.2 t/ha under normal monsoon.</p>
+              <p className="text-xs mt-3 text-gray-400">Typical rainfed paddy yield in eastern &amp; central India is ~2.5–3.2 t/ha under normal monsoon.</p>
             </div>
           ) : (
             <div className="space-y-4">
@@ -341,7 +341,7 @@ const YieldPrediction = () => {
             </h3>
             <ul className="text-sm text-gray-700 space-y-2">
               <li className="flex gap-2"><Thermometer className="h-4 w-4 text-blue-500 shrink-0 mt-0.5" /> Model yield before drought cut: {stress.unstressed_yield_kg_ha || '—'} kg/ha</li>
-              <li className="flex gap-2"><Sprout className="h-4 w-4 text-green-600 shrink-0 mt-0.5" /> Typical {formData.crop_name} in Odisha: {stress.typical_yield_kg_ha || '—'} kg/ha</li>
+              <li className="flex gap-2"><Sprout className="h-4 w-4 text-green-600 shrink-0 mt-0.5" /> Regional typical {formData.crop_name}: {stress.typical_yield_kg_ha || '—'} kg/ha</li>
               <li className="flex gap-2"><CloudRain className="h-4 w-4 text-sky-600 shrink-0 mt-0.5" /> Effective water (rain + residual moisture): {stress.effective_water_mm || '—'} mm</li>
               <li>Confidence {Math.round((stress.confidence || 0.7) * 100)}% — drought cases are constrained by crop water physics, not only the tree model.</li>
             </ul>

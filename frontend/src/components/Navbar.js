@@ -38,7 +38,7 @@ const Navbar = () => {
               <Leaf className="h-8 w-8 text-primary-600 animate-float" />
               <div>
                 <h1 className="text-xl font-bold text-gray-900">KrishimitraAI</h1>
-                <p className="text-xs text-gray-500">SIH25076 Agritech Platform</p>
+       
               </div>
             </div>
           </div>

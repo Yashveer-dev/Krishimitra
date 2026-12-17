@@ -4,7 +4,7 @@ const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://127.0.0.1:8001';
 
 const api = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 10000,
+  timeout: 12000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -18,8 +18,14 @@ const safeId = (param) => {
   return param;
 };
 
-export const fetchDistricts = async () => {
-  const response = await api.get('/districts');
+export const fetchStates = async () => {
+  const response = await api.get('/states');
+  return response.data;
+};
+
+export const fetchDistricts = async (state = null) => {
+  const params = state && state !== 'all' ? { state } : {};
+  const response = await api.get('/districts', { params });
   return response.data;
 };
 
@@ -36,19 +42,14 @@ export const fetchSoilHealth = async (districtId) => {
 };
 
 export const predictYield = async (predictionData) => {
-  try {
-    const response = await api.post('/predict-yield', predictionData);
-    return response.data;
-  } catch (error) {
-    console.error('API Error:', error);
-    throw error;
-  }
+  const response = await api.post('/predict-yield', predictionData);
+  return response.data;
 };
 
 export const scanCropDisease = async (imageFile) => {
   const formData = new FormData();
   formData.append('file', imageFile);
-  
+
   const response = await api.post('/disease-detection/scan', formData, {
     headers: {
       'Content-Type': 'multipart/form-data',
@@ -65,7 +66,7 @@ export const startDiseaseDetection = async () => {
 export const submitDiseaseAnswer = async (params) => {
   const payload = {
     session_id: params.session_id,
-    question_id: parseInt(params.question_id),
+    question_id: parseInt(params.question_id, 10),
     answer: params.answer,
   };
   const response = await api.post('/disease-detection/answer', payload);
@@ -77,52 +78,55 @@ export const getDetectionStatus = async (sessionId) => {
   return response.data;
 };
 
-export const fetchMarketPrices = async (districtId = null, cropId = null) => {
+export const fetchMarketPrices = async (districtId = null, cropId = null, state = null) => {
   const params = {};
   const dId = safeId(districtId);
   const cId = safeId(cropId);
   if (dId) params.district_id = dId;
   if (cId) params.crop_id = cId;
+  if (state && state !== 'all') params.state = state;
 
   const response = await api.get('/market-prices', { params });
   return response.data;
 };
 
-export const fetchPestAlerts = async (districtId = null) => {
+export const fetchPestAlerts = async (districtId = null, state = null) => {
   const params = {};
   const dId = safeId(districtId);
   if (dId) params.district_id = dId;
+  if (state && state !== 'all') params.state = state;
 
   const response = await api.get('/pest-alerts', { params });
   return response.data;
 };
 
-export const fetchGovernmentSchemes = async () => {
-  const response = await api.get('/government-schemes');
+export const fetchGovernmentSchemes = async (state = null) => {
+  const params = state && state !== 'all' ? { state } : {};
+  const response = await api.get('/government-schemes', { params });
   return response.data;
 };
 
-export const createChatSession = async (userId) => {
-  try {
-    const payload = { user_id: userId };
-    const response = await api.post('/chatbot/session', payload);
-    return response.data;
-  } catch (error) {
-    throw error;
-  }
+export const fetchChatbotLanguages = async () => {
+  const response = await api.get('/chatbot/languages');
+  return response.data;
+};
+
+export const createChatSession = async (userId, language = 'en') => {
+  const response = await api.post('/chatbot/session', { user_id: userId, language });
+  return response.data;
 };
 
 export const sendChatMessage = async (params) => {
-  try {
-    const payload = {
-      session_id: params.session_id,
-      message: params.message,
-    };
-    const response = await api.post('/chatbot/message', payload);
-    return response.data;
-  } catch (error) {
-    throw error;
-  }
+  const payload = {
+    session_id: params.session_id,
+    message: params.message,
+    language: params.language || undefined,
+    district: params.district || 'Khordha',
+    state: params.state || undefined,
+    crop: params.crop || 'Rice',
+  };
+  const response = await api.post('/chatbot/message', payload);
+  return response.data;
 };
 
 export const getChatHistory = async (sessionId) => {

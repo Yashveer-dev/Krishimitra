@@ -169,7 +169,7 @@ const Dashboard = () => {
           icon={MapPin}
           title="Districts Covered"
           value={districts?.districts?.length || 10}
-          subtitle="Across Odisha"
+          subtitle="Across Indian States"
           colorClass="primary"
         />
         <StatCard

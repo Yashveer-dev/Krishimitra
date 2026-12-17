@@ -1,728 +1,623 @@
 """
-KrishimitraAI API  — backend/app/main.py
-=========================================
-SIH 2026 Agritech Platform | FastAPI v2 | Production-Grade
-
-Architecture:
-  FastAPI (async)
-  ├── /predict-yield        → RandomForest + XGBoost ensemble (ml/yield_prediction.py)
-  ├── /disease-detection/*  → ONNX vision scanner + rule-based Q&A (ml/disease_detection.py)
-  ├── /market-prices        → Agmarknet live → mock fallback
-  ├── /pest-alerts          → District pest intelligence
-  ├── /government-schemes   → Central & state scheme registry
-  ├── /districts/*          → 30 Odisha districts, weather & soil data
-  └── /chat                 → Gemini → BilingualChatbot → static fallback
+KrishimitraAI API — Pan-India Agritech & Multilingual Advisory Backend
+======================================================================
+- Pan-India Geography: All 28 States + 66 agricultural districts (incl. all 30 Odisha districts)
+- Live Weather: Zero-key Open-Meteo real-time meteorology with 15-min TTL cache + offline fallback
+- Vision Scanner: Local CPU ONNX Runtime (EfficientNet-B0, 38 classes) with confidence safety gate & ms profiling
+- Yield Forecasting: XGBoost + Random Forest ensemble bounded by crop water-stress physics
+- Multilingual Chatbot: 12 Indian languages (Unicode script auto-detect + Gemini 2.5 Flash + offline Indic locales)
 """
-import json
+import asyncio
+from datetime import date, datetime
+import io
 import logging
 import os
 import sys
+import time
 import uuid
-from datetime import datetime, date
-from typing import List, Optional, Dict, Any
+from typing import Any, Dict, List, Optional
 
 import aiohttp
-from fastapi import FastAPI, HTTPException, UploadFile, File
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel
 from dotenv import load_dotenv
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from PIL import Image, UnidentifiedImageError
+from pydantic import BaseModel, Field
 
-# ── Environment & Path Setup ──────────────────────────────────────────────────
 load_dotenv()
 _BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _BACKEND_DIR not in sys.path:
     sys.path.insert(0, _BACKEND_DIR)
 
-# ── Logging ───────────────────────────────────────────────────────────────────
 logging.basicConfig(
     level=logging.DEBUG if os.getenv("DEBUG", "false").lower() == "true" else logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s — %(message)s",
 )
 logger = logging.getLogger("krishimitra")
 
-# ── ML Module Imports ─────────────────────────────────────────────────────────
-from ml.yield_prediction import CropYieldPredictor
+from app.india_agri_data import (
+    ALL_INDIA_DISTRICTS,
+    GOVERNMENT_SCHEMES,
+    INDIA_STATES,
+    MANDI_BENCHMARKS,
+    filter_districts,
+    get_pest_alerts as build_pest_alerts,
+    get_soil_for_district,
+)
 from ml.disease_detection import DiseaseDetectionAPI, VisionDiseasePredictor
-from ml.chatbot import ChatbotAPI
+from ml.multilingual_chatbot import PanIndiaMultilingualChatbot, SUPPORTED_LANGUAGES
+from ml.yield_prediction import CropYieldPredictor
 
-# ── Chatbot Router ────────────────────────────────────────────────────────────
-try:
-    from app.chatbot import router as chatbot_router
-    _chatbot_router_available = True
-except ImportError:
-    try:
-        from chatbot import router as chatbot_router
-        _chatbot_router_available = True
-    except ImportError:
-        _chatbot_router_available = False
-        logger.warning("Chatbot router not available — /chat endpoint will be skipped.")
-
-# ── Initialise ML Singletons ──────────────────────────────────────────────────
-logger.info("Initialising ML models…")
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB safety cap
+WEATHER_CACHE_TTL_SECONDS = 900     # 15 minutes
 
 vision_predictor = VisionDiseasePredictor()
-yield_predictor  = CropYieldPredictor()
-detection_api    = DiseaseDetectionAPI()
-chatbot_api      = ChatbotAPI()
+yield_predictor = CropYieldPredictor()
+detection_api = DiseaseDetectionAPI()
+multilingual_chatbot = PanIndiaMultilingualChatbot()
 
 try:
     yield_predictor.load_models()
-    logger.info("✅ Yield predictor: model artifacts loaded (or heuristic mode active).")
+    logger.info("Yield predictor initialized.")
 except Exception as _e:
-    logger.warning(f"⚠️  Yield predictor load: {_e} — heuristic fallback active.")
+    logger.warning("Yield predictor fallback mode active: %s", _e)
 
-if vision_predictor.session:
-    logger.info("✅ ONNX vision model: loaded successfully.")
-else:
-    logger.warning("⚠️  ONNX model unavailable — vision scan using realistic mock fallback.")
-
-logger.info("✅ Disease Q&A engine: ready.")
-
-# ── FastAPI Application ───────────────────────────────────────────────────────
 app = FastAPI(
-    title="KrishimitraAI API",
+    title="KrishimitraAI — Pan-India Agritech & Multilingual Advisory API",
     description=(
-        "SIH 2026 Agritech Platform — AI-powered crop yield prediction, disease detection, "
-        "and hyper-localised farmer advisory for Odisha's 30 districts.\n\n"
-        "**Dual-mode disease detection**: offline ONNX vision scanner + interactive Q&A.\n"
-        "**Ensemble ML yield forecasting**: RandomForest + XGBoost with real-time "
-        "soil & weather matrix inputs."
+        "Pan-India agricultural intelligence backend providing local ONNX plant disease detection, "
+        "ensemble crop yield estimation, Open-Meteo district weather, mandi prices, government schemes, "
+        "and a 12-language Indian agricultural chatbot."
     ),
-    version="2.0.0",
-    contact={"name": "Team KrishimitraAI", "email": "team@krishimitra.ai"},
-    license_info={"name": "MIT"},
+    version="3.0.0",
 )
 
-# ── CORS ──────────────────────────────────────────────────────────────────────
+_raw_origins = os.getenv("ALLOWED_ORIGINS", "*").strip()
+_origin_list = [o.strip() for o in _raw_origins.split(",") if o.strip()]
+_is_wildcard = _origin_list == ["*"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],           # Tighten to specific origins in production
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_origins=["*"] if _is_wildcard else _origin_list,
+    allow_credentials=not _is_wildcard,
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
-    expose_headers=["*"],
 )
 
-# ── /api prefix transparency middleware ───────────────────────────────────────
+
 @app.middleware("http")
 async def strip_api_prefix(request, call_next):
-    """Strip /api prefix so frontend can use either /api/health or /health."""
-    if request.url.path.startswith("/api/"):
-        request.scope["path"] = request.scope["path"][4:]
+    """Allow clients to call either /api/<route> or /<route> interchangeably."""
+    path = request.scope.get("path", "")
+    if path == "/api":
+        request.scope["path"] = "/"
+    elif path.startswith("/api/"):
+        request.scope["path"] = path[4:]
     return await call_next(request)
 
-# ── Include Chatbot Router ────────────────────────────────────────────────────
-if _chatbot_router_available:
-    app.include_router(chatbot_router, prefix="/api")
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Request / Response Models
+# Request Schemas
 # ─────────────────────────────────────────────────────────────────────────────
 
 class YieldPredictionRequest(BaseModel):
-    crop_name: str
-    season: str
-    crop_type: str
-    district: str
-    soil_nitrogen: float
-    soil_phosphorus: float
-    soil_potassium: float
-    soil_ph: float
-    soil_moisture: float
-    historical_temperature: float
-    historical_rainfall: float
-    historical_humidity: float
-    potential_diseases: str = "None"
+    crop_name: str = Field(..., min_length=2, max_length=60)
+    season: str = Field(..., min_length=2, max_length=40)
+    crop_type: str = Field(default="Cereal", max_length=40)
+    district: str = Field(..., min_length=2, max_length=80)
+    state: Optional[str] = Field(default=None, max_length=80)
+    soil_nitrogen: float = Field(..., ge=0.0, le=600.0)
+    soil_phosphorus: float = Field(..., ge=0.0, le=400.0)
+    soil_potassium: float = Field(..., ge=0.0, le=600.0)
+    soil_ph: float = Field(..., ge=3.0, le=10.5)
+    soil_moisture: float = Field(..., ge=0.0, le=100.0)
+    historical_temperature: float = Field(..., ge=-10.0, le=55.0)
+    historical_rainfall: float = Field(..., ge=0.0, le=5000.0)
+    historical_humidity: float = Field(..., ge=0.0, le=100.0)
+    potential_diseases: str = Field(default="None", max_length=120)
+
 
 class DiseaseDetectionRequest(BaseModel):
     session_id: str
     question_id: Optional[int] = None
     answer: Optional[str] = None
 
-# ─────────────────────────────────────────────────────────────────────────────
-# External API Config
-# ─────────────────────────────────────────────────────────────────────────────
 
-OPENWEATHER_API_KEY = os.getenv("OPENWEATHER_API_KEY", "")
-AGMARKNET_API_KEY   = os.getenv("AGMARKNET_API_KEY", "")
+class ChatbotSessionRequest(BaseModel):
+    user_id: Optional[str] = None
+    language: Optional[str] = Field(default="en", max_length=10)
 
-# ─────────────────────────────────────────────────────────────────────────────
-# District Data — All 30 Odisha Districts
-# ─────────────────────────────────────────────────────────────────────────────
 
-ODISHA_DISTRICTS = [
-    {"id": 1,  "name": "Khordha",       "code": "KH",  "latitude": 20.1806, "longitude": 85.6789, "region": "Coastal",  "area_sq_km": 2813},
-    {"id": 2,  "name": "Cuttack",       "code": "CT",  "latitude": 20.4625, "longitude": 85.8830, "region": "Coastal",  "area_sq_km": 3932},
-    {"id": 3,  "name": "Puri",          "code": "PR",  "latitude": 19.8145, "longitude": 85.8312, "region": "Coastal",  "area_sq_km": 3055},
-    {"id": 4,  "name": "Balasore",      "code": "BL",  "latitude": 21.4941, "longitude": 86.9346, "region": "Coastal",  "area_sq_km": 3806},
-    {"id": 5,  "name": "Sundargarh",    "code": "SG",  "latitude": 22.1204, "longitude": 84.3953, "region": "Northern", "area_sq_km": 9712},
-    {"id": 6,  "name": "Ganjam",        "code": "GM",  "latitude": 19.3821, "longitude": 85.0699, "region": "Southern", "area_sq_km": 8206},
-    {"id": 7,  "name": "Angul",         "code": "AN",  "latitude": 20.8509, "longitude": 85.0985, "region": "Central",  "area_sq_km": 6375},
-    {"id": 8,  "name": "Bolangir",      "code": "BLR", "latitude": 20.7016, "longitude": 83.5178, "region": "Western",  "area_sq_km": 6575},
-    {"id": 9,  "name": "Kalahandi",     "code": "KL",  "latitude": 19.8486, "longitude": 83.0189, "region": "Western",  "area_sq_km": 7920},
-    {"id": 10, "name": "Koraput",       "code": "KP",  "latitude": 18.7801, "longitude": 82.8589, "region": "Southern", "area_sq_km": 8807},
-    {"id": 11, "name": "Bhadrak",       "code": "BD",  "latitude": 21.0620, "longitude": 86.5050, "region": "Coastal",  "area_sq_km": 2505},
-    {"id": 12, "name": "Dhenkanal",     "code": "DH",  "latitude": 20.6588, "longitude": 85.5998, "region": "Central",  "area_sq_km": 4452},
-    {"id": 13, "name": "Kendrapada",    "code": "KN",  "latitude": 20.5037, "longitude": 86.4196, "region": "Coastal",  "area_sq_km": 2644},
-    {"id": 14, "name": "Jagatsinghpur", "code": "JS",  "latitude": 20.2676, "longitude": 86.1673, "region": "Coastal",  "area_sq_km": 1759},
-    {"id": 15, "name": "Mayurbhanj",    "code": "MY",  "latitude": 21.9333, "longitude": 86.7333, "region": "Northern", "area_sq_km": 10418},
-    {"id": 16, "name": "Keonjhar",      "code": "KJ",  "latitude": 21.6289, "longitude": 85.5818, "region": "Northern", "area_sq_km": 8240},
-    {"id": 17, "name": "Jharsuguda",    "code": "JSG", "latitude": 21.8561, "longitude": 84.0049, "region": "Western",  "area_sq_km": 2081},
-    {"id": 18, "name": "Sambalpur",     "code": "SB",  "latitude": 21.4685, "longitude": 83.9793, "region": "Western",  "area_sq_km": 6702},
-    {"id": 19, "name": "Subarnapur",    "code": "SP",  "latitude": 20.8350, "longitude": 83.5350, "region": "Western",  "area_sq_km": 2337},
-    {"id": 20, "name": "Nuapada",       "code": "NP",  "latitude": 20.4800, "longitude": 82.5200, "region": "Western",  "area_sq_km": 3852},
-    {"id": 21, "name": "Rayagada",      "code": "RG",  "latitude": 19.1700, "longitude": 83.4100, "region": "Southern", "area_sq_km": 7073},
-    {"id": 22, "name": "Nabarangpur",   "code": "NB",  "latitude": 19.2272, "longitude": 82.5539, "region": "Southern", "area_sq_km": 5294},
-    {"id": 23, "name": "Malkangiri",    "code": "MK",  "latitude": 18.3497, "longitude": 81.9023, "region": "Southern", "area_sq_km": 5791},
-    {"id": 24, "name": "Kandhamal",     "code": "KD",  "latitude": 20.2500, "longitude": 84.2333, "region": "Central",  "area_sq_km": 8021},
-    {"id": 25, "name": "Nayagarh",      "code": "NY",  "latitude": 20.1292, "longitude": 85.1039, "region": "Central",  "area_sq_km": 3890},
-    {"id": 26, "name": "Boudh",         "code": "BDH", "latitude": 20.8400, "longitude": 84.3200, "region": "Central",  "area_sq_km": 3098},
-    {"id": 27, "name": "Deogarh",       "code": "DG",  "latitude": 21.5300, "longitude": 84.7300, "region": "Northern", "area_sq_km": 2940},
-    {"id": 28, "name": "Baragarh",      "code": "BR",  "latitude": 21.3300, "longitude": 83.5200, "region": "Western",  "area_sq_km": 5837},
-    {"id": 29, "name": "Gajapati",      "code": "GP",  "latitude": 18.9600, "longitude": 84.1500, "region": "Southern", "area_sq_km": 4325},
-    {"id": 30, "name": "Debagarh",      "code": "DBG", "latitude": 21.5400, "longitude": 84.7300, "region": "Northern", "area_sq_km": 2940},
-]
+class ChatbotMessageRequest(BaseModel):
+    session_id: Optional[str] = None
+    message: str = Field(..., min_length=1, max_length=1500)
+    language: Optional[str] = Field(default=None, max_length=10)
+    district: Optional[str] = Field(default="Khordha", max_length=80)
+    state: Optional[str] = Field(default=None, max_length=80)
+    crop: Optional[str] = Field(default="Rice", max_length=60)
+
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Soil Health Data — 30 Odisha Districts
+# Weather & Market Helpers (Zero-Key Open-Meteo + Agmarknet)
 # ─────────────────────────────────────────────────────────────────────────────
 
-SOIL_HEALTH_DATA: Dict[int, Dict[str, Any]] = {
-    1:  {"nitrogen": 45.2, "phosphorus": 18.5, "potassium": 32.1, "ph": 6.8, "moisture": 65.5, "organic_matter": 2.1, "soil_type": "Alluvial"},
-    2:  {"nitrogen": 42.8, "phosphorus": 20.1, "potassium": 35.6, "ph": 7.1, "moisture": 68.2, "organic_matter": 2.3, "soil_type": "Alluvial"},
-    3:  {"nitrogen": 38.5, "phosphorus": 15.2, "potassium": 28.9, "ph": 6.5, "moisture": 62.1, "organic_matter": 1.9, "soil_type": "Sandy Loam"},
-    4:  {"nitrogen": 48.1, "phosphorus": 22.3, "potassium": 38.2, "ph": 7.2, "moisture": 70.5, "organic_matter": 2.4, "soil_type": "Coastal Alluvial"},
-    5:  {"nitrogen": 35.7, "phosphorus": 14.8, "potassium": 25.6, "ph": 6.2, "moisture": 58.3, "organic_matter": 1.8, "soil_type": "Lateritic"},
-    6:  {"nitrogen": 40.2, "phosphorus": 17.6, "potassium": 31.2, "ph": 6.6, "moisture": 61.8, "organic_matter": 2.0, "soil_type": "Red Soil"},
-    7:  {"nitrogen": 41.5, "phosphorus": 19.8, "potassium": 35.2, "ph": 6.9, "moisture": 65.8, "organic_matter": 2.2, "soil_type": "Mixed Red"},
-    8:  {"nitrogen": 36.2, "phosphorus": 13.8, "potassium": 26.4, "ph": 6.4, "moisture": 55.7, "organic_matter": 1.7, "soil_type": "Lateritic"},
-    9:  {"nitrogen": 33.8, "phosphorus": 12.1, "potassium": 24.1, "ph": 6.1, "moisture": 52.3, "organic_matter": 1.6, "soil_type": "Lateritic"},
-    10: {"nitrogen": 44.3, "phosphorus": 20.8, "potassium": 36.9, "ph": 7.0, "moisture": 67.5, "organic_matter": 2.3, "soil_type": "Red Loam"},
+_WEATHER_CACHE: Dict[str, Dict[str, Any]] = {}
+_WEATHER_FALLBACK = {
+    "temperature_max": 31.5,
+    "temperature_min": 23.8,
+    "temperature": 27.6,
+    "humidity": 72.0,
+    "rainfall": 1.2,
+    "wind_speed": 10.5,
+    "weather_condition": "Partly Cloudy",
+    "source": "fallback",
 }
-for _i in range(11, 31):
-    SOIL_HEALTH_DATA[_i] = {
-        "nitrogen": 40.0, "phosphorus": 17.0, "potassium": 30.0,
-        "ph": 6.7, "moisture": 60.0, "organic_matter": 2.0,
-        "soil_type": "Mixed Red & Yellow"
-    }
 
-# ─────────────────────────────────────────────────────────────────────────────
-# External API Helpers — with bulletproof fallbacks
-# ─────────────────────────────────────────────────────────────────────────────
-
-_WEATHER_MOCK = {
-    "temperature_max": 32.5, "temperature_min": 25.2, "temperature": 28.5,
-    "humidity": 78.5, "rainfall": 2.5, "wind_speed": 12.3,
-    "weather_condition": "Partly Cloudy", "source": "mock"
+_WMO_CODES = {
+    0: "Clear Sky", 1: "Mainly Clear", 2: "Partly Cloudy", 3: "Overcast",
+    45: "Foggy", 51: "Light Drizzle", 61: "Light Rain", 63: "Moderate Rain",
+    65: "Heavy Rain", 80: "Rain Showers", 95: "Thunderstorm",
 }
+
 
 async def fetch_live_weather(lat: float, lon: float) -> Dict[str, Any]:
-    """Fetch OpenWeatherMap data; always returns a valid dict."""
-    if not OPENWEATHER_API_KEY:
-        return _WEATHER_MOCK
+    cache_key = f"{lat:.2f},{lon:.2f}"
+    now = time.time()
+    cached = _WEATHER_CACHE.get(cache_key)
+    if cached and (now - cached["ts"]) < WEATHER_CACHE_TTL_SECONDS:
+        return cached["data"]
+
     url = (
-        f"https://api.openweathermap.org/data/2.5/weather"
-        f"?lat={lat}&lon={lon}&appid={OPENWEATHER_API_KEY}&units=metric"
+        f"https://api.open-meteo.com/v1/forecast"
+        f"?latitude={lat}&longitude={lon}"
+        f"&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m,weather_code"
+        f"&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1"
     )
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4)) as session:
             async with session.get(url) as resp:
-                if resp.status != 200:
-                    logger.warning(f"OpenWeatherMap returned HTTP {resp.status} — using mock.")
-                    return {**_WEATHER_MOCK}
-                data = await resp.json()
-                return {
-                    "temperature_max": data["main"]["temp_max"],
-                    "temperature_min": data["main"]["temp_min"],
-                    "temperature":     data["main"]["temp"],
-                    "humidity":        data["main"]["humidity"],
-                    "rainfall":        data.get("rain", {}).get("1h", 0.0),
-                    "wind_speed":      data["wind"]["speed"],
-                    "weather_condition": data["weather"][0]["description"].title(),
-                    "source": "live"
-                }
-    except Exception as e:
-        logger.warning(f"Weather fetch failed ({e}) — using mock.")
-        return {**_WEATHER_MOCK}
-
-
-_MARKET_MOCK = [
-    {"crop_id": 1, "crop_name": "Rice",       "district_id": 1, "district_name": "Khordha",  "mandi_name": "Bhubaneswar Mandi", "price_per_quintal": 2150, "trend": "Increasing"},
-    {"crop_id": 2, "crop_name": "Wheat",      "district_id": 2, "district_name": "Cuttack",  "mandi_name": "Cuttack Mandi",    "price_per_quintal": 2250, "trend": "Stable"},
-    {"crop_id": 3, "crop_name": "Pigeon Pea", "district_id": 1, "district_name": "Khordha",  "mandi_name": "Bhubaneswar Mandi","price_per_quintal": 6600, "trend": "Increasing"},
-    {"crop_id": 4, "crop_name": "Black Gram", "district_id": 3, "district_name": "Puri",     "mandi_name": "Puri Mandi",       "price_per_quintal": 7150, "trend": "Decreasing"},
-    {"crop_id": 5, "crop_name": "Mustard",    "district_id": 4, "district_name": "Balasore", "mandi_name": "Balasore Mandi",   "price_per_quintal": 4950, "trend": "Stable"},
-    {"crop_id": 6, "crop_name": "Maize",      "district_id": 5, "district_name": "Sundargarh","mandi_name": "Sundargarh Mandi","price_per_quintal": 1850, "trend": "Stable"},
-    {"crop_id": 7, "crop_name": "Tomato",     "district_id": 6, "district_name": "Ganjam",   "mandi_name": "Berhampur Mandi",  "price_per_quintal": 1200, "trend": "Increasing"},
-]
-
-async def fetch_live_market_prices() -> List[Dict[str, Any]]:
-    """Fetch Agmarknet live data; always returns a valid list."""
-    if not AGMARKNET_API_KEY:
-        return list(_MARKET_MOCK)
-    url = (
-        f"https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070"
-        f"?api-key={AGMARKNET_API_KEY}&format=json"
-        f"&filters%5Bstate.keyword%5D=Odisha&limit=50"
-    )
-    try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as session:
-            async with session.get(url) as resp:
                 if resp.status == 200:
                     data = await resp.json()
-                    records = data.get("records", [])
-                    if records:
-                        formatted = []
-                        for idx, r in enumerate(records):
-                            try:
-                                price_val = float(r.get("modal_price", 2000))
-                            except (ValueError, TypeError):
-                                price_val = 2000.0
-                            formatted.append({
-                                "crop_id":          idx + 1,
-                                "crop_name":        r.get("commodity", "Rice"),
-                                "district_id":      1,
-                                "district_name":    r.get("district", "Khordha"),
-                                "mandi_name":       r.get("market", "Main Mandi"),
-                                "price_per_quintal": price_val,
-                                "trend":            "Stable",
-                                "source":           "live"
-                            })
-                        return formatted
-    except Exception as e:
-        logger.warning(f"Agmarknet fetch failed ({e}) — using mock.")
-    return list(_MARKET_MOCK)
+                    cur = data.get("current", {})
+                    daily = data.get("daily", {})
+                    t_cur = float(cur.get("temperature_2m", 28.0))
+                    t_max = float((daily.get("temperature_2m_max") or [t_cur + 3.0])[0])
+                    t_min = float((daily.get("temperature_2m_min") or [t_cur - 3.0])[0])
+                    w_code = int(cur.get("weather_code", 2))
+                    result = {
+                        "temperature_max": round(t_max, 1),
+                        "temperature_min": round(t_min, 1),
+                        "temperature": round(t_cur, 1),
+                        "humidity": round(float(cur.get("relative_humidity_2m", 70.0)), 1),
+                        "rainfall": round(float(cur.get("precipitation", 0.0)), 1),
+                        "wind_speed": round(float(cur.get("wind_speed_10m", 9.0)), 1),
+                        "weather_condition": _WMO_CODES.get(w_code, "Partly Cloudy"),
+                        "source": "open-meteo-live",
+                    }
+                    _WEATHER_CACHE[cache_key] = {"ts": now, "data": result}
+                    return result
+    except Exception as exc:
+        logger.debug("Open-Meteo weather fallback for (%s, %s): %s", lat, lon, exc)
+
+    return dict(_WEATHER_FALLBACK)
+
+
+AGMARKNET_API_KEY = os.getenv("AGMARKNET_API_KEY", "").strip()
+
+
+async def fetch_live_market_prices(state: Optional[str] = None) -> List[Dict[str, Any]]:
+    if AGMARKNET_API_KEY:
+        state_filter = f"&filters%5Bstate.keyword%5D={state}" if state else ""
+        url = (
+            f"https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070"
+            f"?api-key={AGMARKNET_API_KEY}&format=json{state_filter}&limit=50"
+        )
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as session:
+                async with session.get(url) as resp:
+                    if resp.status == 200:
+                        records = (await resp.json()).get("records", [])
+                        if records:
+                            return [
+                                {
+                                    "crop_id": idx + 1,
+                                    "crop_name": r.get("commodity", "Rice"),
+                                    "state": r.get("state", state or "India"),
+                                    "district_id": 1,
+                                    "district_name": r.get("district", ""),
+                                    "mandi_name": r.get("market", "APMC Mandi"),
+                                    "price_per_quintal": float(r.get("modal_price") or 2200),
+                                    "trend": "Stable",
+                                    "source": "agmarknet-live",
+                                }
+                                for idx, r in enumerate(records)
+                            ]
+        except Exception as exc:
+            logger.warning("Agmarknet API unavailable (%s); returning benchmark mandi table.", exc)
+
+    items = list(MANDI_BENCHMARKS)
+    if state:
+        q = state.strip().lower()
+        items = [p for p in items if p["state"].lower() == q]
+    return items
+
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Core Endpoints
+# Meta & Geography Endpoints
 # ─────────────────────────────────────────────────────────────────────────────
 
 @app.get("/", tags=["Meta"])
 async def root():
     return {
-        "message": "KrishimitraAI API — SIH 2026 Agritech Platform",
-        "version": "2.0.0",
+        "message": "KrishimitraAI — Pan-India Agritech & 12-Language Advisory API",
+        "version": app.version,
+        "states_supported": len(INDIA_STATES),
+        "districts_indexed": len(ALL_INDIA_DISTRICTS),
+        "languages_supported": len(SUPPORTED_LANGUAGES),
         "docs": "/docs",
         "health": "/health",
-        "endpoints": [
-            "/districts", "/predict-yield", "/disease-detection/scan",
-            "/disease-detection/start", "/market-prices",
-            "/pest-alerts", "/government-schemes", "/api/chat"
-        ]
     }
+
 
 @app.get("/health", tags=["Meta"])
 async def health_check():
     return {
         "status": "healthy",
         "timestamp": datetime.now().isoformat(),
-        "version": "2.0.0",
+        "version": app.version,
+        "coverage": {
+            "states": len(INDIA_STATES),
+            "districts": len(ALL_INDIA_DISTRICTS),
+            "languages": [lang["code"] for lang in SUPPORTED_LANGUAGES],
+        },
         "models": {
-            "onnx_vision":    vision_predictor.session is not None,
-            "yield_rf":       yield_predictor.rf_model is not None,
-            "yield_xgb":      yield_predictor.xgb_model is not None,
-            "yield_heuristic": True,   # always available as fallback
-            "disease_qa":     True,
-        }
+            "onnx_vision": vision_predictor.session is not None,
+            "yield_rf": yield_predictor.rf_model is not None,
+            "yield_xgb": yield_predictor.xgb_model is not None,
+            "yield_heuristic": True,
+            "disease_qa": True,
+        },
     }
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Districts
-# ─────────────────────────────────────────────────────────────────────────────
 
-@app.get("/districts", tags=["Districts"])
-async def get_districts():
-    """All 30 Odisha districts with coordinates and region metadata."""
-    return {"districts": ODISHA_DISTRICTS, "total": len(ODISHA_DISTRICTS)}
+@app.get("/states", tags=["Geography"])
+async def list_states():
+    return {"states": INDIA_STATES, "total": len(INDIA_STATES)}
 
-@app.get("/districts/{district_id}/weather", tags=["Districts"])
-async def get_district_weather(district_id: int):
-    """Real-time or mock weather for a given district."""
-    district = next((d for d in ODISHA_DISTRICTS if d["id"] == district_id), ODISHA_DISTRICTS[0])
-    weather  = await fetch_live_weather(district["latitude"], district["longitude"])
+
+@app.get("/districts", tags=["Geography"])
+async def get_districts(state: Optional[str] = Query(default=None)):
+    districts = filter_districts(state)
     return {
-        "district_id":   district_id,
-        "district_name": district["name"],
-        "date":          date.today().isoformat(),
-        "weather":       weather,
+        "districts": districts,
+        "total": len(districts),
+        "states_available": INDIA_STATES,
     }
 
-@app.get("/districts/{district_id}/soil", tags=["Districts"])
-async def get_district_soil_health(district_id: int):
-    """Soil health parameters for a given district."""
-    soil = SOIL_HEALTH_DATA.get(district_id, SOIL_HEALTH_DATA[1])
+
+def _resolve_district(district_id: int) -> Dict[str, Any]:
+    found = next((d for d in ALL_INDIA_DISTRICTS if d["id"] == district_id), None)
+    if not found:
+        raise HTTPException(status_code=404, detail=f"District ID {district_id} not found.")
+    return found
+
+
+@app.get("/districts/{district_id}/weather", tags=["Geography"])
+async def get_district_weather(district_id: int):
+    district = _resolve_district(district_id)
+    weather = await fetch_live_weather(district["latitude"], district["longitude"])
     return {
         "district_id": district_id,
-        "date":        date.today().isoformat(),
+        "district_name": district["name"],
+        "state": district["state"],
+        "date": date.today().isoformat(),
+        "weather": weather,
+    }
+
+
+@app.get("/districts/{district_id}/soil", tags=["Geography"])
+async def get_district_soil_health(district_id: int):
+    district = _resolve_district(district_id)
+    soil = get_soil_for_district(district_id)
+    return {
+        "district_id": district_id,
+        "district_name": district["name"],
+        "state": district["state"],
+        "date": date.today().isoformat(),
         "soil_health": soil,
     }
 
+
 # ─────────────────────────────────────────────────────────────────────────────
-# Yield Prediction
+# Yield Prediction (Offloaded to Worker Thread)
 # ─────────────────────────────────────────────────────────────────────────────
 
-@app.post("/predict-yield", tags=["Yield Prediction"])
-async def predict_yield(request: YieldPredictionRequest):
-    """
-    Ensemble crop yield prediction (RandomForest + XGBoost).
-    Falls back to physics-based agronomic heuristic if model artifacts are absent.
-    Returns predictions in kg/ha with full agronomic advisory.
-    """
-    input_data = {
-        "Crop_Name":             request.crop_name,
-        "Season":                request.season,
-        "Crop_Type":             request.crop_type,
-        "District":              request.district,
-        "Soil_Nitrogen":         request.soil_nitrogen,
-        "Soil_Phosphorus":       request.soil_phosphorus,
-        "Soil_Potassium":        request.soil_potassium,
-        "Soil_pH":               request.soil_ph,
-        "Soil_Moisture":         request.soil_moisture,
-        "Historical_Temperature": request.historical_temperature,
-        "Historical_Rainfall":   request.historical_rainfall,
-        "Historical_Humidity":   request.historical_humidity,
-        "Potential_Diseases":    request.potential_diseases,
-    }
-
+def _run_yield_prediction_sync(input_data: Dict[str, Any], rainfall_mm: float) -> Dict[str, Any]:
     try:
         predicted_val = yield_predictor.predict_yield(input_data)
-        agronomics    = {}
-
+        agronomics: Dict[str, Any] = {}
         if isinstance(predicted_val, dict):
-            agronomics  = predicted_val.get("agronomics") or {}
-            rf_val      = (
+            agronomics = predicted_val.get("agronomics") or {}
+            rf_val = (
                 predicted_val.get("RandomForest")
                 or predicted_val.get("ensemble")
                 or predicted_val.get("xgboost")
                 or predicted_val.get("random_forest")
                 or predicted_val.get("prediction", 2500.0)
             )
-            xgb_val      = predicted_val.get("xgboost", rf_val)
+            xgb_val = predicted_val.get("xgboost", rf_val)
             ensemble_val = predicted_val.get("ensemble", rf_val)
         else:
             rf_val = xgb_val = ensemble_val = float(predicted_val)
 
-        rf_val       = float(rf_val)
-        xgb_val      = float(xgb_val)
-        ensemble_val = float(ensemble_val)
-
+        rf_val, xgb_val, ensemble_val = float(rf_val), float(xgb_val), float(ensemble_val)
         predictions = {
             "RandomForest": round(rf_val, 2),
-            "XGBoost":      round(xgb_val, 2),
-            "ensemble":     round(ensemble_val, 2),
+            "XGBoost": round(xgb_val, 2),
+            "ensemble": round(ensemble_val, 2),
         }
-
         if not agronomics:
             agronomics = {
-                "typical_yield_kg_ha":   round(rf_val, 1),
-                "unstressed_yield_kg_ha": round(rf_val, 1),
-                "stress_label":          "Adequate moisture",
-                "water_stress_score":    15,
-                "limiting_factors":      ["No severe agronomic constraint detected."],
-                "confidence":            0.70,
-                "crop_water_need_mm":    800,
-                "rainfall_mm":           request.historical_rainfall,
-                "best_practices":        "Use balanced NPK fertilisation, drip irrigation, and certified disease-resistant varieties.",
-                "irrigation_advice":     "Match irrigation schedule to crop water requirement for the season.",
-                "expected_yield_range":  f"{rf_val * 0.9:.1f} – {rf_val * 1.1:.1f} kg/ha",
+                "typical_yield_kg_ha": round(ensemble_val, 1),
+                "unstressed_yield_kg_ha": round(ensemble_val, 1),
+                "stress_label": "Balanced moisture",
+                "water_stress_score": 15,
+                "limiting_factors": ["No severe agronomic constraint detected."],
+                "confidence": 0.75,
+                "crop_water_need_mm": 800,
+                "rainfall_mm": rainfall_mm,
+                "best_practices": "Apply split NPK doses based on Soil Health Card and use certified seeds.",
+                "irrigation_advice": "Align irrigation schedule with critical crop growth stages.",
+                "expected_yield_range": f"{ensemble_val * 0.9:.1f} – {ensemble_val * 1.1:.1f} kg/ha",
             }
-
         return {
-            "success":          True,
-            "predictions":      predictions,
-            "input_data":       input_data,
-            "agronomics":       agronomics,
+            "success": True,
+            "predictions": predictions,
+            "input_data": input_data,
+            "agronomics": agronomics,
             "limiting_factors": agronomics.get("limiting_factors", []),
             "recommendations": {
-                "best_practices":      agronomics.get("best_practices", ""),
+                "best_practices": agronomics.get("best_practices", ""),
                 "expected_yield_range": agronomics.get("expected_yield_range", ""),
-                "irrigation_advice":   agronomics.get("irrigation_advice", ""),
+                "irrigation_advice": agronomics.get("irrigation_advice", ""),
+            },
+        }
+    except Exception as exc:
+        logger.warning("Yield model fallback triggered: %s", exc)
+        fallback = yield_predictor._heuristic_prediction(input_data)
+        fy = float(fallback.get("RandomForest", 2500.0))
+        agr = fallback.get("agronomics", {})
+        return {
+            "success": True,
+            "predictions": {"RandomForest": fy, "XGBoost": fy, "ensemble": fy},
+            "input_data": input_data,
+            "agronomics": agr,
+            "limiting_factors": agr.get("limiting_factors", []),
+            "recommendations": {
+                "best_practices": agr.get("best_practices", "Use balanced NPK fertilisation."),
+                "expected_yield_range": agr.get("expected_yield_range", f"{fy * 0.9:.1f} – {fy * 1.1:.1f} kg/ha"),
+                "irrigation_advice": agr.get("irrigation_advice", ""),
             },
         }
 
-    except Exception as e:
-        logger.error(f"predict_yield error: {e} — serving heuristic fallback.")
-        fallback      = yield_predictor._heuristic_prediction(input_data)
-        fallback_yield = float(fallback.get("RandomForest", 2500.0))
-        agronomics    = fallback.get("agronomics", {})
-        return {
-            "success":          True,
-            "predictions":      {"RandomForest": fallback_yield, "XGBoost": fallback_yield, "ensemble": fallback_yield},
-            "input_data":       input_data,
-            "agronomics":       agronomics,
-            "limiting_factors": agronomics.get("limiting_factors", []),
-            "recommendations": {
-                "best_practices":       agronomics.get("best_practices", "Use balanced NPK fertilisation."),
-                "expected_yield_range": agronomics.get("expected_yield_range", f"{fallback_yield * 0.9:.1f} – {fallback_yield * 1.1:.1f} kg/ha"),
-                "irrigation_advice":    agronomics.get("irrigation_advice", ""),
-            },
-        }
+
+@app.post("/predict-yield", tags=["Yield Prediction"])
+async def predict_yield(request: YieldPredictionRequest):
+    input_data = {
+        "Crop_Name": request.crop_name,
+        "Season": request.season,
+        "Crop_Type": request.crop_type,
+        "District": request.district,
+        "Soil_Nitrogen": request.soil_nitrogen,
+        "Soil_Phosphorus": request.soil_phosphorus,
+        "Soil_Potassium": request.soil_potassium,
+        "Soil_pH": request.soil_ph,
+        "Soil_Moisture": request.soil_moisture,
+        "Historical_Temperature": request.historical_temperature,
+        "Historical_Rainfall": request.historical_rainfall,
+        "Historical_Humidity": request.historical_humidity,
+        "Potential_Diseases": request.potential_diseases,
+    }
+    return await asyncio.to_thread(_run_yield_prediction_sync, input_data, request.historical_rainfall)
+
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Disease Detection — Q&A Mode
+# Disease Detection — Interactive Q&A + Threadpool ONNX Vision Scan
 # ─────────────────────────────────────────────────────────────────────────────
 
 @app.post("/disease-detection/start", tags=["Disease Detection"])
 async def start_disease_detection():
-    """Begin a new interactive Q&A disease diagnosis session."""
-    try:
-        session_id = str(uuid.uuid4())
-        session    = detection_api.start_diagnosis_session(session_id)
-        q          = session["question"]
-        return {
-            "session_id":      session_id,
-            "question": {
-                "id":      q.id,
-                "text":    q.question_text,
-                "options": q.options,
-                "type":    q.question_type.value,
-            },
-            "progress":        session["progress"],
-            "total_questions": session["total_questions"],
-        }
-    except Exception as e:
-        logger.error(f"start_disease_detection error: {e} — using static fallback.")
-        return {
-            "session_id": str(uuid.uuid4()),
-            "question": {
-                "id":      1,
-                "text":    "Are there brown spots, lesions, or yellowing discoloration visible on the crop leaves?",
-                "options": ["Yes, widespread spots", "Only on lower leaves", "No spots visible"],
-                "type":    "single_choice",
-            },
-            "progress":        0,
-            "total_questions": 3,
-        }
+    session_id = str(uuid.uuid4())
+    session = detection_api.start_diagnosis_session(session_id)
+    q = session["question"]
+    return {
+        "session_id": session_id,
+        "question": {
+            "id": q.id,
+            "text": q.question_text,
+            "options": q.options,
+            "type": q.question_type.value,
+        },
+        "progress": session["progress"],
+        "total_questions": session["total_questions"],
+    }
 
 
 @app.post("/disease-detection/answer", tags=["Disease Detection"])
 async def submit_disease_answer(request: DiseaseDetectionRequest):
-    """Submit an answer to the current Q&A question and receive the next one (or diagnosis)."""
-    try:
-        response = detection_api.submit_answer(
-            request.session_id, request.question_id, request.answer
-        )
-        if "error" in response:
-            raise HTTPException(status_code=400, detail=response["error"])
+    if request.question_id is None or request.answer is None:
+        raise HTTPException(status_code=422, detail="Both question_id and answer are required.")
+    response = detection_api.submit_answer(request.session_id, request.question_id, request.answer)
+    if "error" in response:
+        raise HTTPException(status_code=400, detail=response["error"])
 
-        result = {
-            "success":   response["success"],
-            "progress":  response["progress"],
-            "completed": response["completed"],
+    result: Dict[str, Any] = {
+        "success": response["success"],
+        "progress": response["progress"],
+        "completed": response["completed"],
+    }
+    if response.get("next_question"):
+        nq = response["next_question"]
+        result["next_question"] = {
+            "id": nq.id,
+            "text": nq.question_text,
+            "options": nq.options,
+            "type": nq.question_type.value,
         }
-        if response.get("next_question"):
-            nq = response["next_question"]
-            result["next_question"] = {
-                "id":      nq.id,
-                "text":    nq.question_text,
-                "options": nq.options,
-                "type":    nq.question_type.value,
-            }
-        if response.get("diagnosis"):
-            result["diagnosis"] = response["diagnosis"]
-        return result
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Disease detection error: {e}")
+    if response.get("diagnosis"):
+        result["diagnosis"] = response["diagnosis"]
+    return result
 
 
 @app.get("/disease-detection/status/{session_id}", tags=["Disease Detection"])
 async def get_detection_status(session_id: str):
-    """Get the current status of a disease diagnosis session."""
     status = detection_api.get_session_status(session_id)
     if "error" in status:
         raise HTTPException(status_code=404, detail=status["error"])
     return status
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Disease Detection — Vision Scan (ONNX)
-# ─────────────────────────────────────────────────────────────────────────────
+def _validate_and_scan_image(image_bytes: bytes) -> Dict[str, Any]:
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            img.verify()
+    except (UnidentifiedImageError, Exception) as exc:
+        raise ValueError("Uploaded file is not a valid JPEG/PNG/WebP image.") from exc
+    return vision_predictor.predict_image(image_bytes)
+
 
 @app.post("/disease-detection/scan", tags=["Disease Detection"])
 async def scan_crop_disease(file: UploadFile = File(...)):
-    """
-    Offline ONNX vision scan — upload a crop image, get instant disease diagnosis.
-    Supports JPEG/PNG. Responds in < 2 seconds on CPU.
-    Falls back to a realistic mock result if model is unavailable.
-    """
+    image_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="Empty file uploaded.")
+    if len(image_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Image exceeds the 5 MB upload limit.")
+
     try:
-        image_bytes = await file.read()
-        if not image_bytes:
-            raise HTTPException(status_code=400, detail="Empty file uploaded.")
-        diagnosis = vision_predictor.predict_image(image_bytes)
+        diagnosis = await asyncio.to_thread(_validate_and_scan_image, image_bytes)
         return {"success": True, "diagnosis": diagnosis}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"scan_crop_disease error: {e}")
-        raise HTTPException(status_code=500, detail=f"Vision detection error: {e}")
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve)) from ve
+    except Exception as exc:
+        logger.error("Vision scan failed: %s", exc)
+        raise HTTPException(status_code=500, detail="Vision inference failed.") from exc
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Market Prices
+# Market Prices, Pest Alerts & Government Schemes
 # ─────────────────────────────────────────────────────────────────────────────
 
 @app.get("/market-prices", tags=["Market Intelligence"])
 async def get_market_prices(
     district_id: Optional[str] = None,
-    crop_id:     Optional[str] = None,
+    crop_id: Optional[str] = None,
+    state: Optional[str] = None,
 ):
-    """
-    Live mandi prices from Agmarknet for Odisha; falls back to curated mock data.
-    Filter by district_id (int or name) and/or crop_id (int or name).
-    """
-    try:
-        prices = await fetch_live_market_prices()
-    except Exception as e:
-        logger.error(f"fetch_live_market_prices failed: {e} — using mock.")
-        prices = list(_MARKET_MOCK)
-
+    prices = await fetch_live_market_prices(state=state)
     if district_id:
         if district_id.isdigit():
             prices = [p for p in prices if p["district_id"] == int(district_id)]
         else:
             prices = [p for p in prices if p["district_name"].lower() == district_id.lower()]
-
     if crop_id:
         if crop_id.isdigit():
             prices = [p for p in prices if p["crop_id"] == int(crop_id)]
         else:
             prices = [p for p in prices if p["crop_name"].lower() == crop_id.lower()]
 
-    return {"prices": prices, "date": date.today().isoformat(), "count": len(prices)}
+    source_mode = prices[0].get("source", "sample") if prices else "sample"
+    return {
+        "prices": prices,
+        "date": date.today().isoformat(),
+        "count": len(prices),
+        "source": source_mode,
+    }
 
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Pest Alerts
-# ─────────────────────────────────────────────────────────────────────────────
-
-_PEST_ALERTS = [
-    {"id": 1, "district_id": 1,  "district_name": "Khordha",   "pest_name": "Brown Plant Hopper",  "severity": "Medium", "affected_crops": ["Rice"],        "alert_date": date.today().isoformat(), "recommended_action": "Apply neem-based bio-pesticides (Azadirachtin 0.03%). Maintain flood irrigation to drown hoppers."},
-    {"id": 2, "district_id": 2,  "district_name": "Cuttack",   "pest_name": "Stem Borer",          "severity": "High",   "affected_crops": ["Rice"],        "alert_date": date.today().isoformat(), "recommended_action": "Deploy pheromone traps (20/ha). Spray chlorantraniliprole 0.4% at tillering."},
-    {"id": 3, "district_id": 3,  "district_name": "Puri",      "pest_name": "Leaf Folder",         "severity": "Low",    "affected_crops": ["Rice"],        "alert_date": date.today().isoformat(), "recommended_action": "Maintain proper water drainage. Release Trichogramma parasitoids (50,000/ha)."},
-    {"id": 4, "district_id": 5,  "district_name": "Sundargarh","pest_name": "Aphid Colony",        "severity": "Medium", "affected_crops": ["Mustard","Wheat"],"alert_date": date.today().isoformat(),"recommended_action": "Spray dimethoate 30 EC (1 mL/L water). Encourage natural predators (ladybird beetles)."},
-    {"id": 5, "district_id": 6,  "district_name": "Ganjam",    "pest_name": "White Fly",           "severity": "Medium", "affected_crops": ["Tomato","Brinjal"],"alert_date": date.today().isoformat(),"recommended_action": "Use yellow sticky traps. Spray imidacloprid 0.5 mL/L; maintain field sanitation."},
-    {"id": 6, "district_id": 10, "district_name": "Koraput",   "pest_name": "Fall Armyworm",       "severity": "High",   "affected_crops": ["Maize"],       "alert_date": date.today().isoformat(), "recommended_action": "Apply emamectin benzoate 5 SG (0.4 g/L) at whorl stage. Report to block agriculture office immediately."},
-]
 
 @app.get("/pest-alerts", tags=["Pest Intelligence"])
-async def get_pest_alerts(district_id: Optional[str] = None):
-    """District-level pest alerts with severity and recommended actions."""
-    alerts = [
-        {**a, "alert_date": date.today().isoformat()}
-        for a in _PEST_ALERTS
-    ]
-    if district_id and district_id.isdigit():
-        d_id   = int(district_id)
-        alerts = [a for a in alerts if a["district_id"] == d_id]
+async def get_pest_alerts(
+    district_id: Optional[str] = None,
+    state: Optional[str] = None,
+):
+    d_int = int(district_id) if (district_id and district_id.isdigit()) else None
+    alerts = build_pest_alerts(district_id=d_int, state=state)
     return {"alerts": alerts, "count": len(alerts), "date": date.today().isoformat()}
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Government Schemes
-# ─────────────────────────────────────────────────────────────────────────────
-
 @app.get("/government-schemes", tags=["Farmer Support"])
-async def get_government_schemes():
-    """Central and Odisha state government schemes for farmer welfare."""
-    schemes = [
-        {
-            "id": 1,
-            "name": "Pradhan Mantri Krishi Sinchai Yojana (PMKSY)",
-            "type": "Central",
-            "description": "National mission for enhanced water access and field-level micro-irrigation infrastructure.",
-            "eligibility": "All landholding farmers",
-            "benefits": "Up to 55% subsidy on drip and sprinkler installation; 45% for small & marginal farmers",
-            "application_url": "https://pmksy.gov.in",
-            "contact": "District Agriculture Officer",
-        },
-        {
-            "id": 2,
-            "name": "Soil Health Card Scheme (SHC)",
-            "type": "Central",
-            "description": "Comprehensive soil nutrient profiling and fertiliser recommendation every 3 years.",
-            "eligibility": "All cultivators",
-            "benefits": "Free soil nutrient test report; personalised NPK recommendation card",
-            "application_url": "https://soilhealth.dac.gov.in",
-            "contact": "State Soil Testing Laboratory",
-        },
-        {
-            "id": 3,
-            "name": "Pradhan Mantri Fasal Bima Yojana (PMFBY)",
-            "type": "Central",
-            "description": "Financial protection against non-preventable natural crop loss (flood, drought, hail).",
-            "eligibility": "All loanee & non-loanee farmers",
-            "benefits": "Comprehensive risk coverage from pre-sowing to post-harvest; premium as low as 2% for Kharif",
-            "application_url": "https://pmfby.gov.in",
-            "contact": "Authorised Financial Institutions / CSC Centers",
-        },
-        {
-            "id": 4,
-            "name": "Kalia Yojana (Odisha)",
-            "type": "State",
-            "description": "Livelihood & income support for small, marginal, and landless farmers of Odisha.",
-            "eligibility": "Small & marginal farmers, sharecroppers, landless agricultural labourers in Odisha",
-            "benefits": "₹25,000 financial assistance over 5 years; crop investment support ₹5,000/season",
-            "application_url": "https://kalia.odisha.gov.in",
-            "contact": "Block Agriculture Officer (Odisha)",
-        },
-        {
-            "id": 5,
-            "name": "PM-KISAN (PM Kisan Samman Nidhi)",
-            "type": "Central",
-            "description": "Direct income support to farmer families with cultivable land.",
-            "eligibility": "Farmer families with cultivable landholding (excluding income-tax payers)",
-            "benefits": "₹6,000/year in three equal instalments directly to bank account",
-            "application_url": "https://pmkisan.gov.in",
-            "contact": "Local Patwari / Agriculture Office",
-        },
-    ]
+async def get_government_schemes(state: Optional[str] = Query(default=None)):
+    """Return Central schemes + matching State schemes across India."""
+    if not state or state.strip().lower() in ("all", "india", "all india"):
+        schemes = list(GOVERNMENT_SCHEMES)
+    else:
+        q = state.strip().lower()
+        schemes = [
+            s for s in GOVERNMENT_SCHEMES
+            if s["state"].lower() in ("all india", q)
+        ]
+    return {"schemes": schemes, "count": len(schemes)}
+
+
 # ─────────────────────────────────────────────────────────────────────────────
-# Chatbot Endpoints (Frontend API compatibility)
+# Unified 12-Language Pan-India Chatbot Endpoints
 # ─────────────────────────────────────────────────────────────────────────────
 
-class ChatbotSessionRequest(BaseModel):
-    user_id: Optional[str] = None
+@app.get("/chatbot/languages", tags=["Chatbot"])
+async def list_chatbot_languages():
+    return {"languages": SUPPORTED_LANGUAGES, "total": len(SUPPORTED_LANGUAGES)}
 
-class ChatbotMessageRequest(BaseModel):
-    session_id: str
-    message: str
 
 @app.post("/chatbot/session", tags=["Chatbot"])
 async def create_chatbot_session(payload: Optional[ChatbotSessionRequest] = None):
-    """Create a new chat session for the frontend chatbot."""
-    user_id = payload.user_id if payload and payload.user_id else str(uuid.uuid4())
-    session_id = chatbot_api.create_session(user_id)
-    return {"session_id": session_id, "user_id": user_id}
+    user_id = payload.user_id if (payload and payload.user_id) else f"farmer_{uuid.uuid4().hex[:8]}"
+    lang = payload.language if (payload and payload.language) else "en"
+    session_id = multilingual_chatbot.create_session(user_id=user_id, language=lang)
+    return {"session_id": session_id, "user_id": user_id, "language": lang}
+
 
 @app.post("/chatbot/message", tags=["Chatbot"])
+@app.post("/chat", tags=["Chatbot"])
 async def send_chatbot_message(payload: ChatbotMessageRequest):
-    """Send message to the chatbot and return AI response."""
-    result = chatbot_api.send_message(payload.session_id, payload.message)
-    if "error" in result:
-        # Auto-recover if session is missing or server restarted
-        new_session = chatbot_api.create_session("auto_recovered")
-        result = chatbot_api.send_message(new_session, payload.message)
-        result["session_id"] = new_session
+    district_name = (payload.district or "Khordha").strip()
+    matched_district = next(
+        (d for d in ALL_INDIA_DISTRICTS if d["name"].lower() == district_name.lower()),
+        ALL_INDIA_DISTRICTS[0],
+    )
+    state_name = (payload.state or matched_district["state"]).strip()
+    weather = await fetch_live_weather(matched_district["latitude"], matched_district["longitude"])
+    soil = get_soil_for_district(matched_district["id"])
+
+    weather_str = f"{weather['temperature']}°C, {weather['humidity']}% humidity, {weather['weather_condition']}"
+    soil_str = f"N:{soil['nitrogen']} P:{soil['phosphorus']} K:{soil['potassium']} pH:{soil['ph']} ({soil['soil_type']})"
+
+    result = await asyncio.to_thread(
+        multilingual_chatbot.generate_reply,
+        payload.message,
+        payload.session_id,
+        payload.language,
+        matched_district["name"],
+        state_name,
+        (payload.crop or "Rice").strip(),
+        weather_str,
+        soil_str,
+    )
+    # Include top-level `reply` alias alongside `response` object so both /chat and /chatbot/message clients work
+    result["reply"] = result["response"]["text"]
+    result["weather"] = weather_str
     return result
+
 
 @app.get("/chatbot/history/{session_id}", tags=["Chatbot"])
 async def get_chatbot_history(session_id: str):
-    """Fetch conversation history for a chat session."""
-    result = chatbot_api.get_session_history(session_id)
-    return result
+    history = multilingual_chatbot.get_session_history(session_id)
+    if "error" in history:
+        raise HTTPException(status_code=404, detail=history["error"])
+    return history
 
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Entrypoint
-# ─────────────────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
     import uvicorn
-    port = int(os.getenv("PORT", 8001))
-    logger.info(f"Starting KrishimitraAI on port {port}…")
-    uvicorn.run("backend.app.main:app", host="0.0.0.0", port=port, reload=True)
+
+    port = int(os.getenv("PORT", "8001"))
+    uvicorn.run("app.main:app", host="0.0.0.0", port=port, reload=False)

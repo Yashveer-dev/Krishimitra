@@ -8,7 +8,7 @@ const DistrictCard = ({ district, weather, soil, onViewDetails }) => (
     <div className="flex items-start justify-between mb-4">
       <div>
         <h3 className="text-lg font-semibold text-gray-900">{district.name}</h3>
-        <p className="text-sm text-gray-500">Code: {district.code}</p>
+        <p className="text-sm text-gray-500">{district.state || 'India'} &middot; {district.code}</p>
       </div>
       <button
         onClick={() => onViewDetails(district)}
@@ -193,10 +193,14 @@ const DistrictDetailModal = ({ district, weather, soil, isOpen, onClose }) => {
 const DistrictTracking = () => {
   const [selectedDistrict, setSelectedDistrict] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [selectedState, setSelectedState] = useState('Odisha');
   const [filter, setFilter] = useState('all');
 
-  // Fetch districts
-  const { data: districtsData } = useQuery('districts', fetchDistricts);
+  // Fetch districts filtered by selected Indian state (or all)
+  const { data: districtsData } = useQuery(
+    ['districts', selectedState],
+    () => fetchDistricts(selectedState)
+  );
   
   // Fetch weather and soil data for all districts
   const { data: weatherData } = useQuery(
@@ -259,15 +263,32 @@ const DistrictTracking = () => {
     <div className="space-y-6">
       {/* Header */}
       <div>
-        <h1 className="text-3xl font-bold text-gray-900">District Tracking</h1>
-        <p className="text-gray-600 mt-2">Monitor weather and soil health across Odisha districts</p>
+        <h1 className="text-3xl font-bold text-gray-900">Pan-India District Tracking</h1>
+        <p className="text-gray-600 mt-2">Monitor live Open-Meteo weather and agro-climatic soil profiles across Indian states</p>
       </div>
 
       {/* Filters */}
-      <div className="flex items-center space-x-4">
+      <div className="flex flex-wrap items-center gap-4">
+        <div className="flex items-center space-x-2">
+          <MapPin className="h-4 w-4 text-gray-500" />
+          <span className="text-sm text-gray-600">State:</span>
+        </div>
+        <select
+          value={selectedState}
+          onChange={(e) => setSelectedState(e.target.value)}
+          className="input-field w-auto"
+        >
+          <option value="all">All Indexed States (66 Districts)</option>
+          {(districtsData?.states_available || []).map((st) => (
+            <option key={st.code} value={st.name}>
+              {st.name}
+            </option>
+          ))}
+        </select>
+
         <div className="flex items-center space-x-2">
           <Filter className="h-4 w-4 text-gray-500" />
-          <span className="text-sm text-gray-600">Filter:</span>
+          <span className="text-sm text-gray-600">Condition:</span>
         </div>
         <select
           value={filter}
@@ -275,8 +296,8 @@ const DistrictTracking = () => {
           className="input-field w-auto"
         >
           <option value="all">All Districts</option>
-          <option value="high_rainfall">High Rainfall Areas</option>
-          <option value="good_soil">Optimal Soil pH</option>
+          <option value="high_rainfall">Active Rainfall Areas</option>
+          <option value="good_soil">Neutral Soil pH (6.5–7.5)</option>
         </select>
       </div>
 

@@ -1,12 +1,14 @@
+from collections import OrderedDict
+import io
 import json
 import os
-import io
+import time
+from dataclasses import dataclass
+from enum import Enum
+from typing import Dict, List, Optional, Tuple
 import numpy as np
 import onnxruntime as ort
 from PIL import Image
-from typing import Dict, List, Tuple, Optional
-from dataclasses import dataclass
-from enum import Enum
 
 # ==========================================
 # 1. INTERACTIVE Q&A DISEASE DETECTION
@@ -239,10 +241,14 @@ class DiseaseDetectionEngine:
         return (self.current_question_index / len(self.questions)) * 100
 
 class DiseaseDetectionAPI:
+    MAX_SESSIONS = 500
+
     def __init__(self):
-        self.session_data = {}
-    
+        self.session_data: "OrderedDict[str, Dict]" = OrderedDict()
+
     def start_diagnosis_session(self, session_id: str) -> Dict:
+        while len(self.session_data) >= self.MAX_SESSIONS:
+            self.session_data.popitem(last=False)
         engine = DiseaseDetectionEngine()
         engine.reset_diagnosis()
         self.session_data[session_id] = {
@@ -303,15 +309,24 @@ class DiseaseDetectionAPI:
 # ==========================================
 
 class VisionDiseasePredictor:
+    CONFIDENCE_THRESHOLD = 0.55
+
     def __init__(self, model_path=None):
         if model_path is None:
             base_dir = os.path.dirname(os.path.abspath(__file__))
             model_path = os.path.join(base_dir, "models", "crop_disease_model.onnx")
-        
+
         self.session = None
         if os.path.exists(model_path):
             try:
-                self.session = ort.InferenceSession(model_path, providers=['CPUExecutionProvider'])
+                sess_opts = ort.SessionOptions()
+                sess_opts.intra_op_num_threads = 2
+                sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                self.session = ort.InferenceSession(
+                    model_path,
+                    sess_options=sess_opts,
+                    providers=["CPUExecutionProvider"],
+                )
                 self.input_name = self.session.get_inputs()[0].name
                 self.output_name = self.session.get_outputs()[0].name
             except Exception as e:
@@ -349,6 +364,7 @@ class VisionDiseasePredictor:
             }
 
         try:
+            t0 = time.perf_counter()
             img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
             img = img.resize((224, 224))
             img_data = np.array(img).astype(np.float32) / 255.0
@@ -361,6 +377,7 @@ class VisionDiseasePredictor:
             img_data = np.expand_dims(img_data, axis=0)
 
             outputs = self.session.run([self.output_name], {self.input_name: img_data})
+            inference_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             logits = outputs[0][0]
 
             exp_logits = np.exp(logits - np.max(logits))
@@ -368,11 +385,31 @@ class VisionDiseasePredictor:
 
             top_idx    = int(np.argmax(probabilities))
             confidence = float(probabilities[top_idx])
-            disease_name = (
+            raw_class_name = (
                 self.class_names[top_idx]
                 if top_idx < len(self.class_names)
                 else f"Unknown Class {top_idx}"
             )
+            low_confidence = confidence < self.CONFIDENCE_THRESHOLD
+
+            if low_confidence:
+                return {
+                    "disease_name": f"Uncertain / Low-Confidence Leaf Scan ({raw_class_name})",
+                    "confidence": round(confidence, 4),
+                    "low_confidence_warning": True,
+                    "inference_ms": inference_ms,
+                    "severity": "Uncertain",
+                    "treatment_urgency": "Retake photo in clear daylight or use the 5-step symptom Q&A",
+                    "affected_crop": raw_class_name.split()[0] if raw_class_name else "Unknown",
+                    "treatment": (
+                        "Confidence is below the 55% safety threshold, so no chemical spray is recommended automatically. "
+                        "Please capture a closer, well-lit leaf photo or verify with your local Krishi Vigyan Kendra (KVK)."
+                    ),
+                    "prevention": "Ensure clear focus on a single affected leaf against a plain background.",
+                    "government_subsidy": "Free diagnosis support is available at your district KVK and Soil Testing Lab.",
+                }
+
+            disease_name = raw_class_name
 
             # ── Severity & urgency heuristics ─────────────────────────────
             HIGH_SEVERITY_KEYWORDS  = ("Blight", "Rot", "Rust", "Greening", "Mosaic Virus")
@@ -406,6 +443,8 @@ class VisionDiseasePredictor:
             return {
                 "disease_name": disease_name,
                 "confidence": round(confidence, 4),
+                "low_confidence_warning": False,
+                "inference_ms": inference_ms,
                 "severity": severity,
                 "treatment_urgency": urgency,
                 "affected_crop": affected_crop,
